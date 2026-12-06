@@ -81,6 +81,16 @@ fn init_params_enum() -> SyncUnsafeCell<BTreeMap<&'static str, ParamEnum>> {
         ),
     );
 
+    // read by cpu init to seed rdrand, which we replace with bochscpu_rand anyway
+    m.insert(
+        "clock_cmos.clock_sync",
+        ParamEnum::new(
+            c"clock_sync",
+            &[c"none", c"realtime", c"slowdown", c"both"],
+            0,
+        ),
+    );
+
     SyncUnsafeCell::new(m)
 }
 
@@ -94,6 +104,7 @@ fn init_params_num() -> SyncUnsafeCell<BTreeMap<&'static str, ParamNum>> {
         ParamNum::new(c"n_processors", 1, NUM_CPUS as u64, 1),
     );
     m.insert("cpu.quantum", ParamNum::new(c"quantum", 1, 32, 16));
+    m.insert("cpu.maxphyaddr", ParamNum::new(c"maxphyaddr", 36, 52, 40));
 
     m.insert("cpuid.level", ParamNum::new(c"level", 5, 6, 6));
     m.insert("cpuid.vmx", ParamNum::new(c"vmx", 0, 2, 2));
