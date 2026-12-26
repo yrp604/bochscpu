@@ -329,6 +329,20 @@ pub(crate) unsafe fn clear() {
     }
 }
 
+// act on a stop, set_pc or exception a hook requested through the cpu api
+unsafe fn handle_hook_event(cpu: u32) {
+    unsafe {
+        if let Some(e) = hook_event(cpu).take() {
+            match e {
+                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
+                HookEvent::Exception(vector, error) => {
+                    cpu_exception(cpu, vector, error.unwrap_or(0))
+                }
+            }
+        }
+    }
+}
+
 // these should not be callable from the main cpu, thus shouldnt be hitable...
 #[unsafe(no_mangle)]
 extern "C" fn bx_instr_init_env() {}
@@ -356,14 +370,7 @@ unsafe extern "C-unwind" fn bx_instr_reset(cpu: u32, ty: u32) {
 
         hooks().iter_mut().for_each(|x| x.reset(cpu, src));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -372,14 +379,7 @@ unsafe extern "C-unwind" fn bx_instr_hlt(cpu: u32) {
     unsafe {
         hooks().iter_mut().for_each(|x| x.hlt(cpu));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -390,14 +390,7 @@ unsafe extern "C-unwind" fn bx_instr_mwait(cpu: u32, addr: PhyAddress, len: u32,
             .iter_mut()
             .for_each(|x| x.mwait(cpu, addr, len as usize, flags));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -413,14 +406,7 @@ unsafe extern "C-unwind" fn bx_instr_branch_taken(
             .iter_mut()
             .for_each(|x| x.branch_taken(cpu, what.into(), branch_eip, new_eip));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -436,14 +422,7 @@ unsafe extern "C-unwind" fn bx_instr_branch_not_taken(
             .iter_mut()
             .for_each(|x| x.branch_not_taken(cpu, what.into(), branch_eip, new_eip));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -461,14 +440,7 @@ unsafe extern "C-unwind" fn bx_instr_far_branch(
             .iter_mut()
             .for_each(|x| x.far_branch(cpu, what.into(), (prev_cs, prev_eip), (new_cs, new_eip)));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -492,14 +464,7 @@ unsafe extern "C-unwind" fn bx_instr_opcode(
             )
         });
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -508,14 +473,7 @@ unsafe extern "C-unwind" fn bx_instr_interrupt(cpu: u32, vector: u32) {
     unsafe {
         hooks().iter_mut().for_each(|x| x.interrupt(cpu, vector));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -526,14 +484,7 @@ unsafe extern "C-unwind" fn bx_instr_exception(cpu: u32, vector: u32, error_code
             .iter_mut()
             .for_each(|x| x.exception(cpu, vector, error_code));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -544,14 +495,7 @@ unsafe extern "C-unwind" fn bx_instr_hwinterrupt(cpu: u32, vector: u32, cs: u16,
             .iter_mut()
             .for_each(|x| x.hw_interrupt(cpu, vector, (cs, eip)));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -571,14 +515,7 @@ extern "C-unwind" fn bx_instr_tlb_cntrl(cpu: u32, what: u32, new_cr3: PhyAddress
             .iter_mut()
             .for_each(|x| x.tlb_cntrl(cpu, ty, maybe_cr3));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -589,14 +526,7 @@ unsafe extern "C-unwind" fn bx_instr_cache_cntrl(cpu: u32, what: u32) {
             .iter_mut()
             .for_each(|x| x.cache_cntrl(cpu, what.into()));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -607,23 +537,7 @@ unsafe extern "C-unwind" fn bx_instr_prefetch_hint(cpu: u32, what: u32, seg: u32
             .iter_mut()
             .for_each(|x| x.prefetch_hint(cpu, what.into(), seg, offset));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
-
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -634,14 +548,7 @@ unsafe extern "C-unwind" fn bx_instr_clflush(cpu: u32, laddr: Address, paddr: Ph
             .iter_mut()
             .for_each(|x| x.clflush(cpu, laddr, paddr));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -650,14 +557,7 @@ unsafe extern "C-unwind" fn bx_instr_before_execution(cpu: u32, i: *mut c_void) 
     unsafe {
         hooks().iter_mut().for_each(|x| x.before_execution(cpu, i));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -666,14 +566,7 @@ unsafe extern "C-unwind" fn bx_instr_after_execution(cpu: u32, i: *mut c_void) {
     unsafe {
         hooks().iter_mut().for_each(|x| x.after_execution(cpu, i));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -682,14 +575,7 @@ unsafe extern "C-unwind" fn bx_instr_repeat_iteration(cpu: u32, i: *mut c_void) 
     unsafe {
         hooks().iter_mut().for_each(|x| x.repeat_iteration(cpu, i));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -710,14 +596,7 @@ unsafe extern "C-unwind" fn bx_instr_lin_access(
             x.lin_access(cpu, lin, phy, len as usize, memtype.into(), rw.into(), data)
         });
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -737,14 +616,7 @@ unsafe extern "C-unwind" fn bx_instr_phy_access(
             x.phy_access(cpu, phy, len as usize, memtype.into(), rw.into(), data)
         });
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -785,14 +657,7 @@ unsafe extern "C-unwind" fn bx_instr_wrmsr(cpu: u32, addr: u32, value: u64) {
     unsafe {
         hooks().iter_mut().for_each(|x| x.wrmsr(cpu, addr, value));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -803,14 +668,7 @@ unsafe extern "C-unwind" fn bx_instr_vmexit(cpu: u32, reason: u32, qualification
             .iter_mut()
             .for_each(|x| x.vmexit(cpu, reason, qualification));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
 
@@ -826,13 +684,6 @@ unsafe extern "C-unwind" fn bx_instr_svm_vmexit(
             .iter_mut()
             .for_each(|x| x.svm_vmexit(cpu, reason, exitinfo1, exitinfo2));
 
-        if let Some(e) = hook_event(cpu).take() {
-            match e {
-                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
-                HookEvent::Exception(vector, error) => {
-                    cpu_exception(cpu, vector, error.unwrap_or(0))
-                }
-            }
-        }
+        handle_hook_event(cpu);
     }
 }
