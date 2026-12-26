@@ -549,12 +549,15 @@ void cpu_set_fp_cw(unsigned id, Bit16u v) {
     BX_CPU(id)->the_i387.cwd = v;
 }
 
+// bochs keeps the TOP field (bits 11-13) of the status word in tos rather
+// than swd
 Bit16u cpu_get_fp_sw(unsigned id) {
-    return BX_CPU(id)->the_i387.swd;
+    return BX_CPU(id)->the_i387.get_status_word();
 }
 
 void cpu_set_fp_sw(unsigned id, Bit16u v) {
     BX_CPU(id)->the_i387.swd = v;
+    BX_CPU(id)->the_i387.tos = (v >> 11) & 7;
 }
 
 Bit16u cpu_get_fp_tw(unsigned id) {
