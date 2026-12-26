@@ -246,9 +246,19 @@ pub trait Hooks {
     fn after_execution(&mut self, _id: u32, _ins: *mut c_void) {}
     fn repeat_iteration(&mut self, _id: u32, _ins: *mut c_void) {}
 
-    fn inp(&mut self, _addr: u16, _len: usize) {}
+    /// Guest port read. There are no devices behind the ports, the guest gets
+    /// all ones, so by default this panics to flag that the guest is asking
+    /// for data nothing provides. Override it to allow port reads.
+    fn inp(&mut self, addr: u16, len: usize) {
+        unhandled_io("read from", addr, len)
+    }
+    /// After a guest port read, with the value the guest got
     fn inp2(&mut self, _addr: u16, _len: usize, _val: u32) {}
-    fn outp(&mut self, _addr: u16, _len: usize, _val: u32) {}
+    /// Guest port write. There are no devices behind the ports, so by default
+    /// this panics, like inp. Override it to allow port writes.
+    fn outp(&mut self, addr: u16, len: usize, _val: u32) {
+        unhandled_io("write to", addr, len)
+    }
 
     fn lin_access(
         &mut self,
@@ -281,6 +291,14 @@ pub trait Hooks {
     /// AMD SVM #VMEXIT. `reason` is the SVM exit code, -1 (`SVM_VMEXIT_INVALID`)
     /// when VMRUN fails its guest state checks
     fn svm_vmexit(&mut self, _id: u32, _reason: i64, _exitinfo1: u64, _exitinfo2: u64) {}
+}
+
+fn unhandled_io(what: &str, addr: u16, len: usize) -> ! {
+    panic!(
+        "guest {} i/o port {:#x} ({} bytes), there are no devices to handle it. \
+         Implement Hooks::inp/outp to allow port i/o",
+        what, addr, len
+    )
 }
 
 static HOOKS: SyncUnsafeCell<Vec<&mut dyn Hooks>> = SyncUnsafeCell::new(Vec::new());
@@ -725,6 +743,11 @@ unsafe extern "C-unwind" fn bx_instr_phy_access(
 #[unsafe(no_mangle)]
 unsafe extern "C-unwind" fn bx_instr_inp(addr: u16, len: u32) {
     unsafe {
+        // with no hooks registered nothing would get to flag it
+        if hooks().is_empty() {
+            unhandled_io("read from", addr, len as usize);
+        }
+
         hooks().iter_mut().for_each(|x| x.inp(addr, len as usize));
     }
 }
@@ -741,6 +764,10 @@ unsafe extern "C-unwind" fn bx_instr_inp2(addr: u16, len: u32, val: u32) {
 #[unsafe(no_mangle)]
 unsafe extern "C-unwind" fn bx_instr_outp(addr: u16, len: u32, val: u32) {
     unsafe {
+        if hooks().is_empty() {
+            unhandled_io("write to", addr, len as usize);
+        }
+
         hooks()
             .iter_mut()
             .for_each(|x| x.outp(addr, len as usize, val));
