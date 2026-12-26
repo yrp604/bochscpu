@@ -15,9 +15,8 @@ pub(crate) enum HookEvent {
     Exception(u32, Option<u16>),
 }
 
-#[ctor]
-static HOOK_EVENTS: SyncUnsafeCell<Vec<Option<HookEvent>>> =
-    unsafe { SyncUnsafeCell::new(vec![None; NUM_CPUS]) };
+static HOOK_EVENTS: SyncUnsafeCell<[Option<HookEvent>; NUM_CPUS]> =
+    SyncUnsafeCell::new([None; NUM_CPUS]);
 
 pub(crate) unsafe fn hook_event(id: u32) -> &'static mut Option<HookEvent> {
     unsafe { &mut ptr_to_ref_mut(HOOK_EVENTS.0.get())[id as usize] }
