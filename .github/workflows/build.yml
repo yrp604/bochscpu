@@ -61,23 +61,25 @@ jobs:
           fi
         shell: bash
 
-      - if: env.DEP_BRANCH == 'dev' && !startsWith(matrix.variant.os, 'windows-')
+      # newest artifact from bochscpu-build's main branch, which tracks upstream
+      # bochs HEAD, so PRs into dev are tested against what the next release
+      # will build with. Release branches and PR branches are skipped, and so
+      # are forks: they can have a branch named main too, hence the repository
+      # check
+      - if: env.DEP_BRANCH == 'dev'
+        shell: bash
         run: |
-          gh api repos/yrp604/bochscpu-build/actions/artifacts \
-            --jq '.artifacts[] | select(.name=="bochscpu-build-${{ matrix.variant.os }}-${{ matrix.variant.arch }}") | .id' \
-          | head -1 \
-          | xargs -I {} gh api repos/yrp604/bochscpu-build/actions/artifacts/{}/zip > artifact.zip
-          unzip artifact.zip
+          name="bochscpu-build-${{ matrix.variant.os }}-${{ matrix.variant.arch }}${{ matrix.variant.crt && format('-{0}', matrix.variant.crt) || '' }}"
+          id=$(gh api "repos/yrp604/bochscpu-build/actions/artifacts?name=$name&per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | first | .id // empty')
+          if [ -z "$id" ]; then
+            echo "no unexpired $name artifact from bochscpu-build main" >&2
+            exit 1
+          fi
+          echo "using bochscpu-build artifact $id"
+          gh api "repos/yrp604/bochscpu-build/actions/artifacts/$id/zip" > artifact.zip
+          unzip -q artifact.zip
           ls
-        env:
-          GH_TOKEN: ${{ secrets.BOCHSCPU_BUILD }}
-
-      - if: env.DEP_BRANCH == 'dev' && startsWith(matrix.variant.os, 'windows-')
-        run: |
-          $artifactId = gh api repos/yrp604/bochscpu-build/actions/artifacts `
-            --jq '.artifacts[] | select(.name=="bochscpu-build-${{ matrix.variant.os }}-${{ matrix.variant.arch }}-${{ matrix.variant.crt }}") | .id ' | Select-Object -First 1
-          gh api repos/yrp604/bochscpu-build/actions/artifacts/$artifactId/zip > artifact.zip
-          Expand-Archive -Path artifact.zip -DestinationPath .
         env:
           GH_TOKEN: ${{ secrets.BOCHSCPU_BUILD }}
 
