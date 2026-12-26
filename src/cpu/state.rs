@@ -91,4 +91,10 @@ pub struct State {
     pub pl2_ssp: u64,
     pub pl3_ssp: u64,
     pub interrupt_ssp_table: u64,
+
+    // AVX-512 opmask registers. At the end so the fields above keep their
+    // offsets, and defaulted so states saved before they were added still
+    // deserialize
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub opmask: [u64; 8],
 }

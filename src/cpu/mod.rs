@@ -124,6 +124,8 @@ unsafe extern "C" {
 
     fn cpu_get_zmm(id: u32, reg: u32, val: *mut u64);
     fn cpu_set_zmm(id: u32, reg: u32, val: *const u64);
+    fn cpu_get_opmask(id: u32, reg: u32) -> u64;
+    fn cpu_set_opmask(id: u32, reg: u32, val: u64);
     fn cpu_get_mxcsr(id: u32) -> u32;
     fn cpu_set_mxcsr(id: u32, val: u32);
     fn cpu_get_mxcsr_mask(id: u32) -> u32;
@@ -591,6 +593,17 @@ impl Cpu {
                 pl2_ssp: self.pl2_ssp(),
                 pl3_ssp: self.pl3_ssp(),
                 interrupt_ssp_table: self.interrupt_ssp_table(),
+
+                opmask: [
+                    self.opmask(0),
+                    self.opmask(1),
+                    self.opmask(2),
+                    self.opmask(3),
+                    self.opmask(4),
+                    self.opmask(5),
+                    self.opmask(6),
+                    self.opmask(7),
+                ],
             }
         }
     }
@@ -691,6 +704,9 @@ impl Cpu {
 
             for (ii, z) in (s.zmm).iter().enumerate() {
                 self.set_zmm(ii, *z);
+            }
+            for (ii, k) in (s.opmask).iter().enumerate() {
+                self.set_opmask(ii, *k);
             }
             self.set_mxcsr(s.mxcsr);
             self.set_mxcsr_mask(s.mxcsr_mask);
@@ -1431,6 +1447,21 @@ impl Cpu {
         unsafe {
             assert!(idx < 32);
             cpu_set_zmm(self.handle, idx as _, &v.q as *const _ as *const u64)
+        }
+    }
+
+    /// AVX-512 opmask register k0-k7
+    pub unsafe fn opmask(&self, idx: usize) -> u64 {
+        unsafe {
+            assert!(idx < 8);
+            cpu_get_opmask(self.handle, idx as _)
+        }
+    }
+
+    pub unsafe fn set_opmask(&self, idx: usize, v: u64) {
+        unsafe {
+            assert!(idx < 8);
+            cpu_set_opmask(self.handle, idx as _, v)
         }
     }
 
