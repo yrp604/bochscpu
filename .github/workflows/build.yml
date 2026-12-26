@@ -25,7 +25,7 @@ jobs:
           - {os: macos-latest, arch: arm64}
         build: [debug, release]
 
-    name: ${{ matrix.variant.os }} / ${{ matrix.build }}
+    name: ${{ matrix.variant.os }}${{ matrix.variant.crt && format(' {0}', matrix.variant.crt) || '' }} / ${{ matrix.build }}
     runs-on: ${{ matrix.variant.os }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -116,7 +116,7 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: bochscpu_${{ matrix.build }}_${{ matrix.variant.os }}_${{ github.sha }}
+          name: bochscpu_${{ matrix.build }}_${{ matrix.variant.os }}${{ matrix.variant.crt && format('_{0}', matrix.variant.crt) || '' }}_${{ github.sha }}
           if-no-files-found: warn
           path: |
             ./target/**/*.rlib
