@@ -44,7 +44,7 @@ pub struct State {
     pub cr0: u32,
     pub cr2: u64,
     pub cr3: u64,
-    pub cr4: u32,
+    pub cr4: u64,
     pub cr8: u64,
 
     pub dr0: u64,

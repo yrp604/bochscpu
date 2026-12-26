@@ -467,8 +467,8 @@ unsafe extern "C-unwind" fn bx_instr_opcode(
     i: *mut c_void,
     opcode: *const u8,
     len: u32,
-    is32: u32,
-    is64: u32,
+    is32: bool,
+    is64: bool,
 ) {
     unsafe {
         hooks().iter_mut().for_each(|x| {
@@ -476,8 +476,8 @@ unsafe extern "C-unwind" fn bx_instr_opcode(
                 cpu,
                 i,
                 slice::from_raw_parts(opcode, len as usize),
-                is32 != 0,
-                is64 != 0,
+                is32,
+                is64,
             )
         });
 
