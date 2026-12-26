@@ -21,9 +21,14 @@ pub fn phy_read_slice(gpa: PhyAddress, buf: &mut [u8]) {
 }
 
 pub fn phy_read(gpa: PhyAddress, buf: &mut Vec<u8>, sz: usize) {
-    let len = buf.len();
-    buf.resize(len + sz, 0);
-    phy_read_slice(gpa, &mut buf[len..]);
+    // append straight from guest memory rather than zero filling the new
+    // space and copying over it, which costs a second pass over the buffer
+    buf.reserve(sz);
+
+    for (start, n) in chunked(gpa, sz) {
+        let src = unsafe { slice::from_raw_parts(phy_translate(start), n) };
+        buf.extend_from_slice(src);
+    }
 }
 
 pub fn phy_write(gpa: PhyAddress, data: &[u8]) {

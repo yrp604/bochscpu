@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::mem;
 
-use crate::mem::{chunked, phy_mask, phy_read_slice, phy_read_u64, phy_write};
+use crate::mem::{chunked, phy_mask, phy_read, phy_read_slice, phy_read_u64, phy_write};
 use crate::{Address, PhyAddress};
 
 const fn pml4_index(gva: Address) -> u64 {
@@ -96,18 +96,23 @@ pub fn virt_read_checked(
     let len = buf.len();
     buf.reserve(sz);
 
-    unsafe {
-        buf.set_len(len + sz);
+    // append each chunk with phy_read: making a slice of the spare capacity
+    // to read into would be undefined behaviour, and zero filling it first
+    // costs a second pass over the buffer
+    for (start, n) in chunked(gva, sz) {
+        let gpa = match virt_translate_checked(cr3, start) {
+            Ok(gpa) => gpa,
+            Err(e) => {
+                // roll the length back to the original
+                buf.truncate(len);
+                return Err(e);
+            }
+        };
 
-        let r = virt_read_slice_checked(cr3, gva, &mut buf[len..len + sz]);
-
-        // if we errored, roll the length back to the original
-        if r.is_err() {
-            buf.set_len(len);
-        }
-
-        r
+        phy_read(gpa, buf, n);
     }
+
+    Ok(())
 }
 
 pub fn virt_read_slice(cr3: PhyAddress, gva: Address, buf: &mut [u8]) {
