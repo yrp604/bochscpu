@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_void};
 use std::os::raw::c_char;
-use std::ptr;
 use std::sync::OnceLock;
 
 use crate::NUM_CPUS;
@@ -132,10 +131,9 @@ extern "C-unwind" fn sim_get_param_enum(p: *const c_char) -> *mut c_void {
     trace!("looking up enum param for {}...", s);
 
     match unsafe { ptr_to_ref(PARAMS_ENUM.get_or_init(init_params_enum).0.get()) }.get(&s) {
-        None => {
-            warn!("no enum parameter: {}", s);
-            ptr::null_mut::<c_void>()
-        }
+        // bochs dereferences the result, so a null would crash later with
+        // no hint of which parameter was missing
+        None => panic!("bochs asked for enum parameter {}, which bochscpu doesn't define", s),
         Some(v) => v.0,
     }
 }
@@ -151,10 +149,9 @@ extern "C-unwind" fn sim_get_param_num(p: *const c_char) -> *mut c_void {
     trace!("looking up num param for {}...", s);
 
     match unsafe { ptr_to_ref(PARAMS_NUM.get_or_init(init_params_num).0.get()) }.get(&s) {
-        None => {
-            warn!("no num parameter: {}", s);
-            ptr::null_mut::<c_void>()
-        }
+        // bochs dereferences the result, so a null would crash later with
+        // no hint of which parameter was missing
+        None => panic!("bochs asked for num parameter {}, which bochscpu doesn't define", s),
         Some(v) => v.0,
     }
 }
@@ -170,10 +167,9 @@ extern "C-unwind" fn sim_get_param_bool(p: *const c_char) -> *mut c_void {
     trace!("looking up bool param for {}...", s);
 
     match unsafe { ptr_to_ref(PARAMS_BOOL.get_or_init(init_params_bool).0.get()) }.get(&s) {
-        None => {
-            warn!("no bool parameter: {}", s);
-            ptr::null_mut::<c_void>()
-        }
+        // bochs dereferences the result, so a null would crash later with
+        // no hint of which parameter was missing
+        None => panic!("bochs asked for bool parameter {}, which bochscpu doesn't define", s),
         Some(v) => v.0,
     }
 }
@@ -189,10 +185,9 @@ extern "C-unwind" fn sim_get_param_string(p: *const c_char) -> *mut c_void {
     trace!("looking up string param for {}...", s);
 
     match unsafe { ptr_to_ref(PARAMS_STRING.get_or_init(init_params_string).0.get()) }.get(&s) {
-        None => {
-            warn!("no string parameter: {}", s);
-            ptr::null_mut::<c_void>()
-        }
+        // bochs dereferences the result, so a null would crash later with
+        // no hint of which parameter was missing
+        None => panic!("bochs asked for string parameter {}, which bochscpu doesn't define", s),
         Some(v) => v.0,
     }
 }
