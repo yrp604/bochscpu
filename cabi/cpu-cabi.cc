@@ -115,7 +115,8 @@ void cpu_set_reg64(unsigned id, unsigned reg, Bit64u val) {
 }
 
 Bit32u cpu_get_eflags(unsigned id) {
-    return BX_CPU(id)->eflags;
+    // the arithmetic flags are computed lazily, read_eflags() folds them in
+    return BX_CPU(id)->read_eflags();
 }
 
 void cpu_set_eflags(unsigned id, Bit32u eflags) {
