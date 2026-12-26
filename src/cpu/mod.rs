@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hook::{self, HookEvent, Hooks, set_hook_event};
 use crate::syncunsafecell::{SyncUnsafeCell, ptr_to_ref_mut};
+use crate::mem::{Paging, PagingMode};
 use crate::{Address, NUM_CPUS, PhyAddress};
 
 mod state;
@@ -1169,6 +1170,17 @@ impl Cpu {
 
     pub unsafe fn cr3(&self) -> Address {
         unsafe { cpu_get_cr3(self.handle) }
+    }
+
+    /// The paging mode and cr3 the cpu currently translates linear addresses
+    /// with, to read or write guest virtual memory the way the guest sees it
+    pub unsafe fn paging(&self) -> Paging {
+        unsafe {
+            Paging::new(
+                PagingMode::from_regs(self.cr0(), u64::from(self.cr4()), self.efer()),
+                self.cr3(),
+            )
+        }
     }
 
     pub unsafe fn set_cr3(&self, v: Address) {
