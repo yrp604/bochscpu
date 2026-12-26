@@ -199,8 +199,11 @@ fn main() {
         println!("cargo:rustc-link-lib=static:+whole-archive={}", name);
     }
 
-    // rebuild if any file in cabi changes
+    // rebuild if the cabi sources change, or the bochscpu-build artifact they
+    // compile and link against (the bochs headers and lib/) is replaced
     println!("cargo:rerun-if-changed=cabi");
+    println!("cargo:rerun-if-changed=bochs");
+    println!("cargo:rerun-if-changed=lib");
 
     // Absolute dir for linker search
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
