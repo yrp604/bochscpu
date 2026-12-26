@@ -8,6 +8,35 @@ use std::env;
 use std::io;
 use std::fs::File;
 
+// The build script is compiled for the host, so cfg!(target_...) describes
+// the host. With --target, the RUSTFLAGS that turn on crt-static don't apply
+// to the build script either, so read the target's config from cargo.
+fn target_cfg(key: &str) -> String {
+    env::var(format!("CARGO_CFG_{}", key)).unwrap_or_default()
+}
+
+fn crt_static() -> bool {
+    target_cfg("TARGET_FEATURE")
+        .split(',')
+        .any(|f| f == "crt-static")
+}
+
+// bochscpu-build release asset for the target (for v0.5+)
+fn artifact_name() -> String {
+    let os = target_cfg("TARGET_OS");
+    let arch = target_cfg("TARGET_ARCH");
+    let crt = if crt_static() { "MT" } else { "MD" };
+
+    match (os.as_str(), arch.as_str()) {
+        ("windows", "x86_64") => format!("bochscpu-build-windows-latest-x64-{}.zip", crt),
+        ("windows", "aarch64") => format!("bochscpu-build-windows-11-arm-arm64-{}.zip", crt),
+        ("linux", "x86_64") => "bochscpu-build-ubuntu-latest-x64.zip".to_string(),
+        ("linux", "aarch64") => "bochscpu-build-ubuntu-24.04-arm-arm64.zip".to_string(),
+        ("macos", "aarch64") => "bochscpu-build-macos-latest-arm64.zip".to_string(),
+        _ => panic!("no bochscpu-build artifact for {} {}", arch, os),
+    }
+}
+
 fn get_bochscpu_build_url(version: &str) -> String {
     let url = format!(
         "https://api.github.com/repos/yrp604/bochscpu-build/releases/{}",
@@ -28,44 +57,13 @@ fn get_bochscpu_build_url(version: &str) -> String {
 
     let js: Value = serde_json::from_str(text.as_str()).unwrap();
 
-    // Expected filename format for releases (for v0.5+)
-
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_os = "windows",
-        not(target_feature = "crt-static")
-    ))]
-    let filename: &str = "bochscpu-build-windows-latest-x64-MD.zip";
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_os = "windows",
-        target_feature = "crt-static"
-    ))]
-    let filename: &str = "bochscpu-build-windows-latest-x64-MT.zip";
-    #[cfg(all(
-        target_arch = "aarch64",
-        target_os = "windows",
-        not(target_feature = "crt-static")
-    ))]
-    let filename: &str = "bochscpu-build-windows-11-arm-arm64-MD.zip";
-    #[cfg(all(
-        target_arch = "aarch64",
-        target_os = "windows",
-        target_feature = "crt-static"
-    ))]
-    let filename: &str = "bochscpu-build-windows-11-arm-arm64-MT.zip";
-    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-    let filename: &str = "bochscpu-build-ubuntu-latest-x64.zip";
-    #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
-    let filename: &str = "bochscpu-build-ubuntu-24.04-arm-arm64.zip";
-    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-    let filename: &str = "bochscpu-build-macos-latest-arm64.zip";
+    let filename = artifact_name();
 
     let asset = js["assets"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|x| x["name"] == filename)
+        .find(|x| x["name"] == filename.as_str())
         .unwrap();
 
     asset["browser_download_url"].as_str().unwrap().to_string()
@@ -142,7 +140,7 @@ fn cabi_build() -> cc::Build {
 
     #[cfg(target_os = "windows")]
     b.define("WIN32", None)
-        .static_crt(cfg!(target_feature = "crt-static"));
+        .static_crt(crt_static());
 
     #[cfg(not(target_os = "windows"))]
     b.cargo_metadata(false)
