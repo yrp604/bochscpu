@@ -8,6 +8,8 @@ use crate::NUM_CPUS;
 use crate::params::*;
 use crate::syncunsafecell::{SyncUnsafeCell, ptr_to_ref};
 
+include!(concat!(env!("OUT_DIR"), "/cpu_models.rs"));
+
 static PARAMS_ENUM: OnceLock<SyncUnsafeCell<BTreeMap<&'static str, ParamEnum>>> = OnceLock::new();
 static PARAMS_NUM: OnceLock<SyncUnsafeCell<BTreeMap<&'static str, ParamNum>>> = OnceLock::new();
 static PARAMS_BOOL: OnceLock<SyncUnsafeCell<BTreeMap<&'static str, ParamBool>>> = OnceLock::new();
@@ -17,46 +19,16 @@ static PARAMS_STRING: OnceLock<SyncUnsafeCell<BTreeMap<&'static str, ParamString
 fn init_params_enum() -> SyncUnsafeCell<BTreeMap<&'static str, ParamEnum>> {
     let mut m = BTreeMap::new();
 
-    // from cpudb.h
+    // generated from bochs/cpudb.h by build.rs, bochs uses the index
     m.insert(
         "cpu.model",
         ParamEnum::new(
             c"model",
-            &[
-                c"bx_generic",
-                c"i486dx4",
-                c"pentium",
-                c"pentium_mxx",
-                c"amd_k6_2_chomper",
-                c"athlon_xp",
-                c"p2_klamath",
-                c"p3_katmai",
-                c"p4_willamette",
-                c"core_duo_t2500_yonah",
-                c"atom_n270",
-                c"p4_prescott_celeron_336",
-                c"athlon64_clawhammer",
-                c"athlon64_venice",
-                c"turion64_tyler",
-                c"phenom_8650_toliman",
-                c"core2_penryn_t9600",
-                c"corei5_lynnfield_750",
-                c"corei5_arrandale_m520",
-                c"corei7_sandy_bridge_2600k",
-                c"zambezi",
-                c"trinity_apu",
-                c"ryzen",
-                c"corei7_ivy_bridge_3770k",
-                c"corei7_haswell_4770",
-                c"broadwell_ult",
-                c"corei7_skylake_x",
-                c"corei3_cnl",
-                c"corei7_icelake_u",
-                c"tigerlake",
-                c"sapphire_rapids",
-                c"arrow_lake",
-            ],
-            29, // default to tigerlake
+            CPU_MODELS,
+            CPU_MODELS
+                .iter()
+                .position(|m| *m == c"tigerlake")
+                .expect("tigerlake missing from bochs/cpudb.h"),
         ),
     );
 
