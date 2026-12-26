@@ -7,7 +7,7 @@ extern "C-unwind" fn logfunctions_error(p: *const c_char) {
     let s = unsafe {
         assert!(!p.is_null());
 
-        CStr::from_ptr(p).to_str().unwrap()
+        CStr::from_ptr(p).to_string_lossy()
     };
 
     error!("{}", s);
@@ -31,7 +31,7 @@ extern "C-unwind" fn logfunctions_info(p: *const c_char) {
     let s = unsafe {
         assert!(!p.is_null());
 
-        CStr::from_ptr(p).to_str().unwrap()
+        CStr::from_ptr(p).to_string_lossy()
     };
 
     info!("{}", s);
@@ -42,7 +42,7 @@ extern "C-unwind" fn logfunctions_ldebug(p: *const c_char) {
     let s = unsafe {
         assert!(!p.is_null());
 
-        CStr::from_ptr(p).to_str().unwrap()
+        CStr::from_ptr(p).to_string_lossy()
     };
 
     debug!("{}", s);
@@ -53,7 +53,7 @@ extern "C-unwind" fn logfunctions_lwarn(p: *const c_char) {
     let s = unsafe {
         assert!(!p.is_null());
 
-        CStr::from_ptr(p).to_str().unwrap()
+        CStr::from_ptr(p).to_string_lossy()
     };
 
     warn!("{}", s);
