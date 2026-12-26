@@ -8,9 +8,36 @@ use std::env;
 use std::io;
 use std::fs::File;
 
-fn get_bochscpu_build_url(version: Option<&str>) -> (String, String) {
-    let version = version.unwrap_or("latest");
+// The build script is compiled for the host, so cfg!(target_...) describes
+// the host. With --target, the RUSTFLAGS that turn on crt-static don't apply
+// to the build script either, so read the target's config from cargo.
+fn target_cfg(key: &str) -> String {
+    env::var(format!("CARGO_CFG_{}", key)).unwrap_or_default()
+}
 
+fn crt_static() -> bool {
+    target_cfg("TARGET_FEATURE")
+        .split(',')
+        .any(|f| f == "crt-static")
+}
+
+// bochscpu-build release asset for the target (for v0.5+)
+fn artifact_name() -> String {
+    let os = target_cfg("TARGET_OS");
+    let arch = target_cfg("TARGET_ARCH");
+    let crt = if crt_static() { "MT" } else { "MD" };
+
+    match (os.as_str(), arch.as_str()) {
+        ("windows", "x86_64") => format!("bochscpu-build-windows-latest-x64-{}.zip", crt),
+        ("windows", "aarch64") => format!("bochscpu-build-windows-11-arm-arm64-{}.zip", crt),
+        ("linux", "x86_64") => "bochscpu-build-ubuntu-latest-x64.zip".to_string(),
+        ("linux", "aarch64") => "bochscpu-build-ubuntu-24.04-arm-arm64.zip".to_string(),
+        ("macos", "aarch64") => "bochscpu-build-macos-latest-arm64.zip".to_string(),
+        _ => panic!("no bochscpu-build artifact for {} {}", arch, os),
+    }
+}
+
+fn get_bochscpu_build_url(version: &str) -> String {
     let url = format!(
         "https://api.github.com/repos/yrp604/bochscpu-build/releases/{}",
         version
@@ -30,50 +57,16 @@ fn get_bochscpu_build_url(version: Option<&str>) -> (String, String) {
 
     let js: Value = serde_json::from_str(text.as_str()).unwrap();
 
-    // Expected filename format for releases (for v0.5+)
-
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_os = "windows",
-        not(target_feature = "crt-static")
-    ))]
-    let filename: &str = "bochscpu-build-windows-latest-x64-MD.zip";
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_os = "windows",
-        target_feature = "crt-static"
-    ))]
-    let filename: &str = "bochscpu-build-windows-latest-x64-MT.zip";
-    #[cfg(all(
-        target_arch = "aarch64",
-        target_os = "windows",
-        not(target_feature = "crt-static")
-    ))]
-    let filename: &str = "bochscpu-build-windows-11-arm-arm64-MD.zip";
-    #[cfg(all(
-        target_arch = "aarch64",
-        target_os = "windows",
-        target_feature = "crt-static"
-    ))]
-    let filename: &str = "bochscpu-build-windows-11-arm-arm64-MT.zip";
-    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-    let filename: &str = "bochscpu-build-ubuntu-latest-x64.zip";
-    #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
-    let filename: &str = "bochscpu-build-ubuntu-24.04-arm-arm64.zip";
-    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-    let filename: &str = "bochscpu-build-macos-latest-arm64.zip";
+    let filename = artifact_name();
 
     let asset = js["assets"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|x| x["name"] == filename)
+        .find(|x| x["name"] == filename.as_str())
         .unwrap();
 
-    (
-        asset["name"].as_str().unwrap().to_string(),
-        asset["browser_download_url"].as_str().unwrap().to_string(),
-    )
+    asset["browser_download_url"].as_str().unwrap().to_string()
 }
 
 fn download_bochscpu_build(url: &str) -> File {
@@ -95,294 +88,140 @@ fn unpack_bochscpu_build(tempfile: File) {
     archive.extract(".").unwrap();
 }
 
+// bochs picks the cpu model by its index in cpudb.h, so generate the
+// cpu.model choices from that header instead of keeping a copy that drifts
+// whenever upstream adds a model
+fn gen_cpu_models(out_dir: &str) {
+    let hdr = std::fs::read_to_string("bochs/cpudb.h").unwrap();
+    let models: Vec<&str> = hdr
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("bx_define_cpudb(")?.strip_suffix(')'))
+        .collect();
+    assert!(!models.is_empty(), "no cpu models in bochs/cpudb.h");
+
+    let mut s = String::from("static CPU_MODELS: &[&std::ffi::CStr] = &[\n");
+    for m in models {
+        s += &format!("    c\"{}\",\n", m);
+    }
+    s += "];\n";
+
+    std::fs::write(std::path::Path::new(out_dir).join("cpu_models.rs"), s).unwrap();
+    println!("cargo:rerun-if-changed=bochs/cpudb.h");
+}
+
+// the c++ side of bochscpu, built from cabi/<name>.cc. On windows cc emits
+// the link directives in this order
+const CABI: &[&str] = &[
+    "cpu-cabi",
+    "mem-cabi",
+    "instr-cabi",
+    "logfunctions-cabi",
+    "siminterface-cabi",
+    "paramtree",
+    "devices-cabi",
+    "dbg",
+    "gui",
+    "system-cabi",
+    "apic",
+];
+
+// CABI libs linked after the bochs libs on non-windows targets
+#[cfg(not(target_os = "windows"))]
+const LINK_LAST: &[&str] = &["mem-cabi", "devices-cabi", "logfunctions-cabi"];
+
+// from the bochscpu-build artifact
+const BOCHS_LIBS: &[&str] = &["cpu", "fpu", "cpudb", "avx", "softfloat"];
+
+fn cabi_build() -> cc::Build {
+    let mut b = cc::Build::new();
+    b.cpp(true)
+        .include("bochs")
+        .include("bochs/instrument/bochscpu");
+
+    #[cfg(target_os = "windows")]
+    b.define("WIN32", None)
+        .static_crt(crt_static());
+
+    #[cfg(not(target_os = "windows"))]
+    b.cargo_metadata(false)
+        .flag_if_supported("-Wno-unused-parameter");
+
+    b
+}
+
 fn main() {
     if !std::fs::exists("./lib").unwrap() {
         let zip = match env::var("BOCHSCPU_BUILD_ARTIFACT_PATH") {
             Ok(path) => File::open(path).unwrap(),
             Err(_) => {
                 let ver = std::env::var("BOCHSCPU_BUILD_VERSION").unwrap_or("latest".to_string());
-                let (_fname, url) = get_bochscpu_build_url(Some(ver.as_str()));
+                let url = get_bochscpu_build_url(&ver);
                 download_bochscpu_build(url.as_str())
             }
         };
         unpack_bochscpu_build(zip);
     }
 
+    let out_dir = env::var("OUT_DIR").unwrap();
+    println!("cargo:rustc-link-search=native={}", out_dir);
+
+    gen_cpu_models(&out_dir);
+
     // TODO figure out why the CFLAGS arent being inherited...
     // .flag("-fsanitize=address").flag("-Wno-unused-parameter")
-    //
-    #[cfg(target_os = "windows")]
-    const CRT_STATIC: bool = cfg!(target_feature = "crt-static");
+    let release = env::var("PROFILE").unwrap() == "release";
 
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/cpu-cabi.cc")
-        .compile("cpu-cabi");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/cpu-cabi.cc")
-        .static_crt(CRT_STATIC)
-        .compile("cpu-cabi");
-    println!("cargo:rustc-link-lib=static=cpu-cabi");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/mem-cabi.cc")
-        .compile("mem-cabi");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/mem-cabi.cc")
-        .static_crt(CRT_STATIC)
-        .compile("mem-cabi");
-    println!("cargo:rustc-link-lib=static=mem-cabi");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/instr-cabi.cc")
-        .compile("instr-cabi");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/instr-cabi.cc")
-        .static_crt(CRT_STATIC)
-        .compile("instr-cabi");
-    println!("cargo:rustc-link-lib=static=instr-cabi");
-
-    match env::var("PROFILE").unwrap().as_ref() {
-        "release" => {
-            #[cfg(not(target_os = "windows"))]
-            cc::Build::new()
-                .define("RUST_CC_RELEASE", None)
-                .cpp(true)
-                .flag_if_supported("-Wno-unused-parameter")
-                .include("bochs")
-                .include("bochs/instrument/bochscpu")
-                .file("cabi/logfunctions-cabi.cc")
-                .compile("logfunctions-cabi");
-
-            #[cfg(target_os = "windows")]
-            cc::Build::new()
-                .define("RUST_CC_RELEASE", None)
-                .define("WIN32", None)
-                .cpp(true)
-                .include("bochs")
-                .include("bochs/instrument/bochscpu")
-                .file("cabi/logfunctions-cabi.cc")
-                .static_crt(CRT_STATIC)
-                .compile("logfunctions-cabi");
+    for name in CABI {
+        let mut b = cabi_build();
+        if *name == "paramtree" {
+            b.include("bochs/gui");
         }
-        _ => {
-            #[cfg(not(target_os = "windows"))]
-            cc::Build::new()
-                .cpp(true)
-                .flag_if_supported("-Wno-unused-parameter")
-                .include("bochs")
-                .include("bochs/instrument/bochscpu")
-                .file("cabi/logfunctions-cabi.cc")
-                .compile("logfunctions-cabi");
-
-            #[cfg(target_os = "windows")]
-            cc::Build::new()
-                .cpp(true)
-                .define("WIN32", None)
-                .include("bochs")
-                .include("bochs/instrument/bochscpu")
-                .file("cabi/logfunctions-cabi.cc")
-                .static_crt(CRT_STATIC)
-                .compile("logfunctions-cabi");
+        if *name == "logfunctions-cabi" && release {
+            b.define("RUST_CC_RELEASE", None);
         }
+        b.file(format!("cabi/{}.cc", name)).compile(name);
     }
-    println!("cargo:rustc-link-lib=static=logfunctions-cabi");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/siminterface-cabi.cc")
-        .compile("siminterface-cabi");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/siminterface-cabi.cc")
-        .static_crt(CRT_STATIC)
-        .compile("siminterface-cabi");
-    println!("cargo:rustc-link-lib=static=siminterface-cabi");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/gui")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/paramtree.cc")
-        .compile("paramtree");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/gui")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/paramtree.cc")
-        .static_crt(CRT_STATIC)
-        .compile("paramtree");
-    println!("cargo:rustc-link-lib=static=paramtree");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/devices-cabi.cc")
-        .compile("devices-cabi");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/devices-cabi.cc")
-        .static_crt(CRT_STATIC)
-        .compile("devices-cabi");
-    println!("cargo:rustc-link-lib=static=devices-cabi");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/dbg.cc")
-        .compile("dbg");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/dbg.cc")
-        .static_crt(CRT_STATIC)
-        .compile("dbg");
-    println!("cargo:rustc-link-lib=static=dbg");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/gui.cc")
-        .compile("gui");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/gui.cc")
-        .static_crt(CRT_STATIC)
-        .compile("gui");
-    println!("cargo:rustc-link-lib=static=gui");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/system-cabi.cc")
-        .compile("system-cabi");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/system-cabi.cc")
-        .static_crt(CRT_STATIC)
-        .compile("system-cabi");
-    println!("cargo:rustc-link-lib=static=system-cabi");
-
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/apic.cc")
-        .compile("apic");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/apic.cc")
-        .static_crt(CRT_STATIC)
-        .compile("apic");
-    println!("cargo:rustc-link-lib=static=apic");
 
     // intentionally not linked, just compiled to get the C_ASSERTs to check
     // the mappings
-    #[cfg(not(target_os = "windows"))]
-    cc::Build::new()
-        .cpp(true)
-        .flag_if_supported("-Wno-unused-parameter")
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
+    cabi_build()
+        .cargo_metadata(false)
         .file("cabi/opcode-cabi.cc")
         .compile("opcode");
-    #[cfg(target_os = "windows")]
-    cc::Build::new()
-        .cpp(true)
-        .define("WIN32", None)
-        .include("bochs")
-        .include("bochs/instrument/bochscpu")
-        .file("cabi/opcode-cabi.cc")
-        .static_crt(CRT_STATIC)
-        .compile("opcode");
-    println!("cargo:rustc-link-lib=static=opcode");
 
-    // rebuild if any file in cabi changes
+    // on windows cc emitted the link directives for the shims as it built
+    // them, elsewhere they need whole-archive so nothing bochs calls into gets
+    // dropped
+    #[cfg(not(target_os = "windows"))]
+    for name in CABI.iter().filter(|n| !LINK_LAST.contains(n)) {
+        println!("cargo:rustc-link-lib=static:+whole-archive={}", name);
+    }
+
+    // rebuild if the cabi sources change, or the bochscpu-build artifact they
+    // compile and link against (the bochs headers and lib/) is replaced
     println!("cargo:rerun-if-changed=cabi");
+    println!("cargo:rerun-if-changed=bochs");
+    println!("cargo:rerun-if-changed=lib");
 
     // Absolute dir for linker search
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     println!("cargo:rustc-link-search={}/lib", manifest_dir);
 
-    println!("cargo:rustc-link-lib=static=cpu");
-    println!("cargo:rustc-link-lib=static=fpu");
-    println!("cargo:rustc-link-lib=static=cpudb");
-    println!("cargo:rustc-link-lib=static=avx");
-    println!("cargo:rustc-link-lib=static=softfloat");
+    for lib in BOCHS_LIBS {
+        #[cfg(target_os = "windows")]
+        println!("cargo:rustc-link-lib=static={}", lib);
+        #[cfg(not(target_os = "windows"))]
+        println!("cargo:rustc-link-lib=static:+whole-archive={}", lib);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    for name in LINK_LAST {
+        println!("cargo:rustc-link-lib=static:+whole-archive={}", name);
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    println!("cargo:rustc-link-lib=dylib=stdc++");
+
+    #[cfg(target_os = "macos")]
+    println!("cargo:rustc-link-lib=dylib=c++");
 }

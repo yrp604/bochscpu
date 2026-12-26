@@ -1,5 +1,6 @@
 #include "bochs.h"
 #include "pc_system.h"
+#include "cpu/cpu.h"
 
 bx_pc_system_c::bx_pc_system_c() {
     a20_mask =  BX_CONST64(0xffffffffffffffff);
@@ -37,6 +38,14 @@ void bx_pc_system_c::countdownEvent(void)
 {
     bx_pc_system.currCountdown = 1;
 }
-void bx_pc_system_c::invlpg(bx_address addr) { assert(false); }
+#if BX_SUPPORT_MONITOR_MWAIT
+// called by MONITOR so stores to the monitored page go through the checked
+// physical access path, same as bochs' pc_system.cc
+void bx_pc_system_c::TLB_disable_host_ptr(bx_phy_address paddr)
+{
+    for (unsigned i = 0; i < BX_SMP_PROCESSORS; i++)
+        BX_CPU(i)->TLB_disable_host_ptr(PPFOf(paddr));
+}
+#endif
 
 bx_pc_system_c bx_pc_system;

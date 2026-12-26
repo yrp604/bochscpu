@@ -3,7 +3,7 @@ extern crate ctor;
 #[macro_use]
 extern crate log;
 
-pub static NUM_CPUS: usize = 255;
+pub const NUM_CPUS: usize = 255;
 
 pub type Address = u64;
 pub type PhyAddress = u64;

@@ -1,12 +1,39 @@
 #include "bochs.h"
 #include "cpu/cpu.h"
 #include "memory/memory-bochs.h"
+#include "cpu/icache.h"
 
 namespace rust {
 extern "C" {
     Bit8u* mem_guest_to_host(unsigned, bx_phy_address, unsigned);
     void mem_read_phy(unsigned, bx_phy_address, unsigned, void *);
     void mem_write_phy(unsigned, bx_phy_address, unsigned, void *);
+}
+}
+
+extern "C" {
+// The host page backing gpa was replaced or removed. Bochs caches host
+// pointers into guest memory (TLBs, prefetch queue, stack cache) and decoded
+// instructions (trace and instruction caches), so drop anything that could
+// still refer to it. With flush_tlb false the caller flushes the TLBs later,
+// once for a batch of pages. The decoded instruction caches can't be batched,
+// bochs never flushes its physically indexed icache and relies on the per page
+// write stamps instead.
+void mem_page_changed(bx_phy_address gpa, bool flush_tlb) {
+    for (unsigned i = 0; i < BX_SMP_PROCESSORS; i++) {
+        BX_CPU_C *c = BX_CPU(i);
+        // traceCache is allocated by initialize(), before that nothing is
+        // cached, and handleSMC() would dereference it
+        if (c == NULL || c->traceCache == NULL)
+            return;
+    }
+
+    if (flush_tlb) {
+        for (unsigned i = 0; i < BX_SMP_PROCESSORS; i++)
+            BX_CPU(i)->TLB_flush();
+    }
+
+    pageWriteStampTable.decWriteStamp(gpa);
 }
 }
 

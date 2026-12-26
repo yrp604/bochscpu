@@ -261,18 +261,15 @@ pub(crate) struct Tracking {
     pub(crate) state: RunState,
 }
 
-impl Default for Tracking {
-    fn default() -> Self {
-        Self {
-            seed: 0,
-            state: RunState::Stop,
-        }
-    }
+impl Tracking {
+    const DEFAULT: Self = Self {
+        seed: 0,
+        state: RunState::Stop,
+    };
 }
 
-#[ctor]
-static CPU_TRACKING: SyncUnsafeCell<Vec<Tracking>> =
-    unsafe { SyncUnsafeCell::new(vec![Tracking::default(); NUM_CPUS]) };
+static CPU_TRACKING: SyncUnsafeCell<[Tracking; NUM_CPUS]> =
+    SyncUnsafeCell::new([Tracking::DEFAULT; NUM_CPUS]);
 
 unsafe fn cpu_tracking(id: u32) -> &'static mut Tracking {
     unsafe { &mut ptr_to_ref_mut(CPU_TRACKING.0.get())[id as usize] }

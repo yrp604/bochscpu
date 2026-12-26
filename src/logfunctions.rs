@@ -13,10 +13,16 @@ extern "C-unwind" fn logfunctions_error(p: *const c_char) {
     error!("{}", s);
 }
 
+// error! is compiled out in release builds, so print fatal messages directly
 #[unsafe(no_mangle)]
 extern "C-unwind" fn logfunctions_fatal1(p: *const c_char) {
-    logfunctions_error(p);
+    let s = unsafe {
+        assert!(!p.is_null());
 
+        CStr::from_ptr(p).to_string_lossy()
+    };
+
+    eprintln!("{}", s);
     process::exit(1);
 }
 
@@ -58,9 +64,9 @@ extern "C-unwind" fn logfunctions_panic(p: *const c_char) {
     let s = unsafe {
         assert!(!p.is_null());
 
-        CStr::from_ptr(p).to_str().unwrap()
+        CStr::from_ptr(p).to_string_lossy()
     };
 
-    println!("{}", s);
+    eprintln!("{}", s);
     process::exit(1);
 }

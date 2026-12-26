@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <stdarg.h>
 
+#include <atomic>
+
 #include "bochs.h"
 
 namespace rust {
@@ -31,11 +33,18 @@ int logfunctions::default_onoff[N_LOGLEV] =
   ACT_FATAL    // on panic, quit
 };
 
+// set once the process starts exiting. static destructors (e.g. bx_cpu's)
+// still log, but by then the rust logger's thread locals may be gone
+std::atomic<bool> bx_log_exiting{false};
+
 logfunctions::logfunctions(void) {}
 logfunctions::~logfunctions(void) {}
 
 void logfunctions::error(const char *fmt, ...) {
 #ifndef RUST_CC_RELEASE
+	if (bx_log_exiting)
+		return;
+
 	char buf[0x1000];
 
 	va_list args;
@@ -47,8 +56,9 @@ void logfunctions::error(const char *fmt, ...) {
 #endif
 }
 
+// unlike the other levels this is not compiled out in release builds, bochs
+// treats it as fatal and doesn't expect execution to continue past it
 void logfunctions::fatal1(const char *fmt, ...) {
-#ifndef RUST_CC_RELEASE
 	char buf[0x1000];
 
 	va_list args;
@@ -57,11 +67,13 @@ void logfunctions::fatal1(const char *fmt, ...) {
 	va_end(args);
 
 	rust::logfunctions_fatal1(buf);
-#endif
 }
 
 void logfunctions::info(const char *fmt, ...) {
 #ifndef RUST_CC_RELEASE
+	if (bx_log_exiting)
+		return;
+
 	char buf[0x1000];
 
 	va_list args;
@@ -75,6 +87,9 @@ void logfunctions::info(const char *fmt, ...) {
 
 void logfunctions::ldebug(const char *fmt, ...) {
 #ifndef RUST_CC_RELEASE
+	if (bx_log_exiting)
+		return;
+
 	char buf[0x1000];
 
 	va_list args;
@@ -88,6 +103,9 @@ void logfunctions::ldebug(const char *fmt, ...) {
 
 void logfunctions::lwarn(const char *fmt, ...) {
 #ifndef RUST_CC_RELEASE
+	if (bx_log_exiting)
+		return;
+
 	char buf[0x1000];
 
 	va_list args;
@@ -99,8 +117,9 @@ void logfunctions::lwarn(const char *fmt, ...) {
 #endif
 }
 
+// unlike the other levels this is not compiled out in release builds, bochs
+// treats it as fatal and doesn't expect execution to continue past it
 void logfunctions::panic(const char *fmt, ...) {
-#ifndef RUST_CC_RELEASE
 	char buf[0x1000];
 
 	va_list args;
@@ -109,7 +128,6 @@ void logfunctions::panic(const char *fmt, ...) {
 	va_end(args);
 
 	rust::logfunctions_panic(buf);
-#endif
 }
 
 void logfunctions::put(const char *p, const char *q) {}

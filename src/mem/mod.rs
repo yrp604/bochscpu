@@ -1,8 +1,9 @@
+use std::iter;
 use std::slice;
 
-use crate::PhyAddress;
 use crate::cpu::{cpu_bail, cpu_killbit};
 use crate::syncunsafecell::SyncUnsafeCell;
+use crate::{Address, PhyAddress};
 
 mod phy;
 pub use phy::*;
@@ -14,8 +15,12 @@ pub use virt::*;
 // benchmarks fnvhash + hashbrown seems to be the winning combo
 mod fastmap64_mem;
 use fastmap64_mem::page_insert as mem_insert;
-pub use fastmap64_mem::page_remove;
+use fastmap64_mem::page_remove as mem_remove;
 use fastmap64_mem::{resolve_hva, resolve_hva_checked};
+
+unsafe extern "C-unwind" {
+    fn mem_page_changed(gpa: PhyAddress, flush_tlb: bool);
+}
 
 pub const fn phy_mask(gpa: PhyAddress) -> PhyAddress {
     gpa & 0x000f_ffff_ffff_ffff
@@ -24,6 +29,34 @@ pub const fn phy_mask(gpa: PhyAddress) -> PhyAddress {
 #[ctor]
 static FAULT: SyncUnsafeCell<Box<dyn FnMut(PhyAddress)>> =
     unsafe { SyncUnsafeCell::new(Box::new(|_| panic!("no missing_page function set"))) };
+
+// split [start, start + sz) at page boundaries, guest pages are not
+// necessarily contiguous in host memory
+pub(crate) fn chunked(start: Address, sz: usize) -> impl Iterator<Item = (Address, usize)> {
+    debug_assert!(start.checked_add(sz as u64).is_some());
+
+    let mut remaining = sz;
+    let mut base = start;
+
+    iter::from_fn(move || {
+        if remaining == 0 {
+            None
+        } else {
+            let chunk_base = base;
+
+            let chunk_sz = if base as usize + remaining > (base as usize & !0xfff) + 0x1000 {
+                ((base & !0xfff) + 0x1000 - base) as usize
+            } else {
+                remaining
+            };
+
+            base += chunk_sz as Address;
+            remaining -= chunk_sz;
+
+            Some((chunk_base, chunk_sz))
+        }
+    })
+}
 
 const fn page_off(a: PhyAddress) -> (PhyAddress, usize) {
     (a & !0xfff, a as usize & 0xfff)
@@ -36,12 +69,53 @@ pub unsafe fn fault(gpa: PhyAddress) {
     }
 }
 
-pub unsafe fn page_insert(gpa: PhyAddress, hva: *mut u8) {
+unsafe fn insert(gpa: PhyAddress, hva: *mut u8, flush_tlb: bool) {
     unsafe {
         assert_eq!(hva.align_offset(0x1000), 0);
 
-        mem_insert(gpa, hva)
+        // bochs may still hold pointers into, or code decoded from, the old page
+        if let Some(old) = mem_insert(gpa, hva)
+            && old != hva
+        {
+            mem_page_changed(page_off(gpa).0, flush_tlb);
+        }
     }
+}
+
+unsafe fn remove(gpa: PhyAddress, flush_tlb: bool) {
+    unsafe {
+        if mem_remove(gpa).is_some() {
+            mem_page_changed(page_off(gpa).0, flush_tlb);
+        }
+    }
+}
+
+/// Map the guest physical page containing `gpa` to the host page `hva`.
+///
+/// Replacing an existing mapping with a different page flushes the cpu TLBs,
+/// see `page_insert_no_flush` to do that once for a batch of pages.
+pub unsafe fn page_insert(gpa: PhyAddress, hva: *mut u8) {
+    unsafe { insert(gpa, hva, true) }
+}
+
+/// Unmap the guest physical page containing `gpa`, flushing the cpu TLBs if
+/// it was mapped.
+pub unsafe fn page_remove(gpa: PhyAddress) {
+    unsafe { remove(gpa, true) }
+}
+
+/// `page_insert` without the TLB flush, for replacing many pages at once (e.g.
+/// restoring a snapshot into new buffers).
+///
+/// The cpu TLBs can still hold the old host page, so they must be flushed
+/// before the cpu runs again, with `Cpu::set_state` or `Cpu::set_mode`.
+pub unsafe fn page_insert_no_flush(gpa: PhyAddress, hva: *mut u8) {
+    unsafe { insert(gpa, hva, false) }
+}
+
+/// `page_remove` without the TLB flush, see `page_insert_no_flush`.
+pub unsafe fn page_remove_no_flush(gpa: PhyAddress) {
+    unsafe { remove(gpa, false) }
 }
 
 #[unsafe(no_mangle)]
@@ -87,7 +161,7 @@ pub unsafe fn guest_phy_translate(cpu: u32, gpa: PhyAddress) -> *mut u8 {
     unsafe {
         // i think this is needed because bochs will call into this with high bits
         // set?
-        let real_gpa = gpa & 0x000f_ffff_ffff_ffff;
+        let real_gpa = phy_mask(gpa);
 
         if let Some(hva) = resolve_hva_checked(real_gpa) {
             return hva;

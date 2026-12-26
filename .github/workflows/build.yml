@@ -18,19 +18,30 @@ jobs:
         variant:
           - {os: windows-latest, arch: x64, crt: MT}
           - {os: windows-latest, arch: x64, crt: MD}
-          #- {os: windows-11-arm, arch: arm64, crt: MT} #   C:\code\bochscpu\bochs\config.h(94): fatal error C1189: #error:  Bochs not configured for MSVC WIN32
-          #- {os: windows-11-arm, arch: arm64, crt: MD}
+          - {os: windows-11-arm, arch: arm64, crt: MT}
+          - {os: windows-11-arm, arch: arm64, crt: MD}
           - {os: ubuntu-latest, arch: x64}
           - {os: ubuntu-24.04-arm, arch: arm64}
           - {os: macos-latest, arch: arm64}
         build: [debug, release]
 
-    name: ${{ matrix.variant.os }} / ${{ matrix.build }}
+    name: ${{ matrix.variant.os }}${{ matrix.variant.crt && format(' {0}', matrix.variant.crt) || '' }} / ${{ matrix.build }}
     runs-on: ${{ matrix.variant.os }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: bxcpu-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       # if we're on dev, or PRing into dev then we want current artifacts
       - name: Determine dependency branch
@@ -50,23 +61,25 @@ jobs:
           fi
         shell: bash
 
-      - if: env.DEP_BRANCH == 'dev' && !startsWith(matrix.variant.os, 'windows-')
+      # newest artifact from bochscpu-build's main branch, which tracks upstream
+      # bochs HEAD, so PRs into dev are tested against what the next release
+      # will build with. Release branches and PR branches are skipped, and so
+      # are forks: they can have a branch named main too, hence the repository
+      # check
+      - if: env.DEP_BRANCH == 'dev'
+        shell: bash
         run: |
-          gh api repos/yrp604/bochscpu-build/actions/artifacts \
-            --jq '.artifacts[] | select(.name=="bochscpu-build-${{ matrix.variant.os }}-${{ matrix.variant.arch }}") | .id' \
-          | head -1 \
-          | xargs -I {} gh api repos/yrp604/bochscpu-build/actions/artifacts/{}/zip > artifact.zip
-          unzip artifact.zip
+          name="bochscpu-build-${{ matrix.variant.os }}-${{ matrix.variant.arch }}${{ matrix.variant.crt && format('-{0}', matrix.variant.crt) || '' }}"
+          run=$(gh api "repos/yrp604/bochscpu-build/actions/artifacts?name=$name&per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | first | .workflow_run.id // empty')
+          if [ -z "$run" ]; then
+            echo "no unexpired $name artifact from bochscpu-build main" >&2
+            exit 1
+          fi
+          echo "using $name from bochscpu-build run $run"
+          # gh extracts the artifact itself, the windows-11-arm image has no unzip
+          gh run download "$run" -R yrp604/bochscpu-build -n "$name" -D .
           ls
-        env:
-          GH_TOKEN: ${{ secrets.BOCHSCPU_BUILD }}
-
-      - if: env.DEP_BRANCH == 'dev' && startsWith(matrix.variant.os, 'windows-')
-        run: |
-          $artifactId = gh api repos/yrp604/bochscpu-build/actions/artifacts `
-            --jq '.artifacts[] | select(.name=="bochscpu-build-${{ matrix.variant.os }}-${{ matrix.variant.arch }}-${{ matrix.variant.crt }}") | .id ' | Select-Object -First 1
-          gh api repos/yrp604/bochscpu-build/actions/artifacts/$artifactId/zip > artifact.zip
-          Expand-Archive -Path artifact.zip -DestinationPath .
         env:
           GH_TOKEN: ${{ secrets.BOCHSCPU_BUILD }}
 
@@ -82,26 +95,30 @@ jobs:
       - if: startsWith(matrix.variant.os, 'ubuntu')
         run: |
           sudo apt update
-          sudo apt install -y build-essential pkg-config libssl-dev cmake g++
+          sudo apt install -y build-essential pkg-config g++
 
       - if: matrix.build == 'debug'
         env:
           RUSTFLAGS: ${{ matrix.variant.crt == 'MT' && '-C target-feature=+crt-static' || '' }}
+        # the bench builds its own copy of bochscpu, in its profile, so run it
+        # in debug here or the debug build is never exercised
         run: |
           cargo build
+          git clone -b ${{ env.DEP_BRANCH == 'dev' && 'dev' || 'master' }} https://github.com/yrp604/bochscpu-bench ../bochscpu-bench
+          cd ../bochscpu-bench ; cargo run ; cd ../bochscpu
 
       - if: matrix.build == 'release'
         env:
           RUSTFLAGS: ${{ matrix.variant.crt == 'MT' && '-C target-feature=+crt-static' || '' }}
         run: |
           cargo build --release
-          git clone https://github.com/yrp604/bochscpu-bench ../bochscpu-bench
+          git clone -b ${{ env.DEP_BRANCH == 'dev' && 'dev' || 'master' }} https://github.com/yrp604/bochscpu-bench ../bochscpu-bench
           cd ../bochscpu-bench ; cargo run --release ; cd ../bochscpu
-          
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: bochscpu_${{ matrix.build }}_${{ matrix.variant.os }}_${{ github.sha }}
+          name: bochscpu_${{ matrix.build }}_${{ matrix.variant.os }}${{ matrix.variant.crt && format('_{0}', matrix.variant.crt) || '' }}_${{ github.sha }}
           if-no-files-found: warn
           path: |
             ./target/**/*.rlib
