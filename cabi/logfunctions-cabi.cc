@@ -56,8 +56,9 @@ void logfunctions::error(const char *fmt, ...) {
 #endif
 }
 
+// unlike the other levels this is not compiled out in release builds, bochs
+// treats it as fatal and doesn't expect execution to continue past it
 void logfunctions::fatal1(const char *fmt, ...) {
-#ifndef RUST_CC_RELEASE
 	char buf[0x1000];
 
 	va_list args;
@@ -66,7 +67,6 @@ void logfunctions::fatal1(const char *fmt, ...) {
 	va_end(args);
 
 	rust::logfunctions_fatal1(buf);
-#endif
 }
 
 void logfunctions::info(const char *fmt, ...) {
@@ -117,8 +117,9 @@ void logfunctions::lwarn(const char *fmt, ...) {
 #endif
 }
 
+// unlike the other levels this is not compiled out in release builds, bochs
+// treats it as fatal and doesn't expect execution to continue past it
 void logfunctions::panic(const char *fmt, ...) {
-#ifndef RUST_CC_RELEASE
 	char buf[0x1000];
 
 	va_list args;
@@ -127,7 +128,6 @@ void logfunctions::panic(const char *fmt, ...) {
 	va_end(args);
 
 	rust::logfunctions_panic(buf);
-#endif
 }
 
 void logfunctions::put(const char *p, const char *q) {}
