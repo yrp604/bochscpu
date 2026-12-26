@@ -65,22 +65,6 @@ fn init_params_enum() -> SyncUnsafeCell<BTreeMap<&'static str, ParamEnum>> {
         ParamEnum::new(c"cpuid_freq", &[c"hardware", c"none", c"ips"], 0),
     );
 
-    m.insert(
-        "cpuid.apic",
-        ParamEnum::new(c"apic", &[c"legacy", c"xapic", c"xapic_ext", c"x2apic"], 3),
-    );
-
-    m.insert(
-        "cpuid.simd",
-        ParamEnum::new(
-            c"simd",
-            &[
-                c"none", c"sse", c"sse2", c"sse3", c"ssse3", c"sse4_1", c"sse4_2", c"avx", c"avx2",
-            ],
-            8,
-        ),
-    );
-
     // read by cpu init to seed rdrand, which we replace with bochscpu_rand anyway
     m.insert(
         "clock_cmos.clock_sync",
@@ -105,15 +89,11 @@ fn init_params_num() -> SyncUnsafeCell<BTreeMap<&'static str, ParamNum>> {
     );
     m.insert("cpu.quantum", ParamNum::new(c"quantum", 1, 32, 16));
     m.insert("cpu.maxphyaddr", ParamNum::new(c"maxphyaddr", 36, 52, 40));
-
-    m.insert("cpuid.level", ParamNum::new(c"level", 5, 6, 6));
-    m.insert("cpuid.vmx", ParamNum::new(c"vmx", 0, 2, 2));
-    m.insert("cpuid.bmi", ParamNum::new(c"bmi", 0, 2, 2));
-
-    // cannot find values for these vvv
-    m.insert("cpuid.stepping", ParamNum::new(c"stepping", 0, 0, 0));
-    m.insert("cpuid.model", ParamNum::new(c"model", 0, 0, 0));
-    m.insert("cpuid.family", ParamNum::new(c"family", 0, 6, 6));
+    // only read when cpu.cpuid_freq is ips, default and bounds from bochs config.cc
+    m.insert(
+        "cpu.ips",
+        ParamNum::new(c"ips", 1_000_000, u32::MAX as u64, 50_000_000),
+    );
 
     SyncUnsafeCell::new(m)
 }
@@ -121,41 +101,9 @@ fn init_params_num() -> SyncUnsafeCell<BTreeMap<&'static str, ParamNum>> {
 fn init_params_bool() -> SyncUnsafeCell<BTreeMap<&'static str, ParamBool>> {
     let mut m = BTreeMap::new();
 
-    m.insert("cpuid.mmx", ParamBool::new(c"mmx", true));
-    m.insert("cpuid.sse4a", ParamBool::new(c"sse4a", true));
-    m.insert(
-        "cpuid.misaligned_sse",
-        ParamBool::new(c"misaligned_sse", true),
-    );
-    m.insert("cpuid.sep", ParamBool::new(c"sep", true));
-    m.insert("cpuid.xsave", ParamBool::new(c"xsave", true));
-    m.insert("cpuid.xsaveopt", ParamBool::new(c"xsaveopt", true));
-    m.insert("cpuid.aes", ParamBool::new(c"aes", true));
-    m.insert("cpuid.sha", ParamBool::new(c"sha", true));
-    m.insert("cpuid.adx", ParamBool::new(c"adx", true));
-    m.insert("cpuid.x86_64", ParamBool::new(c"x86_64", true));
-    m.insert("cpuid.fsgsbase", ParamBool::new(c"fsgsbase", true));
-    m.insert("cpuid.pcid", ParamBool::new(c"pcid", true));
-    m.insert("cpuid.smep", ParamBool::new(c"smep", true));
-    m.insert("cpuid.smap", ParamBool::new(c"smap", true));
-    m.insert("cpuid.cet", ParamBool::new(c"cet", true));
-
-    m.insert("cpuid.mwait", ParamBool::new(c"mwait", false));
-    m.insert("cpuid.movbe", ParamBool::new(c"movbe", false));
-    m.insert("cpuid.1g_pages", ParamBool::new(c"1g_pages", false));
-    m.insert("cpuid.avx_f16c", ParamBool::new(c"avx_f16c", true));
-    m.insert("cpuid.avx_fma", ParamBool::new(c"avx_fma", true));
-    m.insert("cpuid.fma4", ParamBool::new(c"fma4", false));
-    m.insert("cpuid.xop", ParamBool::new(c"xop", false));
-    m.insert("cpuid.tbm", ParamBool::new(c"tbm", false));
-
     m.insert(
         "cpu.cpuid_limit_winnt",
         ParamBool::new(c"cpuid_limit_winnt", false),
-    );
-    m.insert(
-        "cpu.ignore_bad_msrs",
-        ParamBool::new(c"ignore_bad_msrs", false),
     );
     // this needs to be set to false, because the reset path calls DEV_cmos_get_reg(0x0f),
     // which segfaults as I haven't implemented that stub yet...
@@ -165,7 +113,17 @@ fn init_params_bool() -> SyncUnsafeCell<BTreeMap<&'static str, ParamBool>> {
     );
     m.insert(
         "cpu.ignore_bad_msrs",
-        ParamBool::new(c"ignore_base_msrs", true),
+        ParamBool::new(c"ignore_bad_msrs", true),
+    );
+    m.insert("cpu.force_ignne", ParamBool::new(c"force_ignne", false));
+    m.insert("cpu.mwait_is_nop", ParamBool::new(c"mwait_is_nop", false));
+    m.insert(
+        "misc.port_e9_hack.enabled",
+        ParamBool::new(c"enabled", false),
+    );
+    m.insert(
+        "misc.port_e9_hack.all_rings",
+        ParamBool::new(c"all_rings", false),
     );
 
     SyncUnsafeCell::new(m)
