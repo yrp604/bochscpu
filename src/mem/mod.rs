@@ -18,7 +18,7 @@ use fastmap64_mem::page_remove as mem_remove;
 use fastmap64_mem::{resolve_hva, resolve_hva_checked};
 
 unsafe extern "C-unwind" {
-    fn mem_page_changed(gpa: PhyAddress);
+    fn mem_page_changed(gpa: PhyAddress, flush_tlb: bool);
 }
 
 pub const fn phy_mask(gpa: PhyAddress) -> PhyAddress {
@@ -40,7 +40,7 @@ pub unsafe fn fault(gpa: PhyAddress) {
     }
 }
 
-pub unsafe fn page_insert(gpa: PhyAddress, hva: *mut u8) {
+unsafe fn insert(gpa: PhyAddress, hva: *mut u8, flush_tlb: bool) {
     unsafe {
         assert_eq!(hva.align_offset(0x1000), 0);
 
@@ -48,17 +48,45 @@ pub unsafe fn page_insert(gpa: PhyAddress, hva: *mut u8) {
         if let Some(old) = mem_insert(gpa, hva)
             && old != hva
         {
-            mem_page_changed(page_off(gpa).0);
+            mem_page_changed(page_off(gpa).0, flush_tlb);
         }
     }
 }
 
-pub unsafe fn page_remove(gpa: PhyAddress) {
+unsafe fn remove(gpa: PhyAddress, flush_tlb: bool) {
     unsafe {
         if mem_remove(gpa).is_some() {
-            mem_page_changed(page_off(gpa).0);
+            mem_page_changed(page_off(gpa).0, flush_tlb);
         }
     }
+}
+
+/// Map the guest physical page containing `gpa` to the host page `hva`.
+///
+/// Replacing an existing mapping with a different page flushes the cpu TLBs,
+/// see `page_insert_no_flush` to do that once for a batch of pages.
+pub unsafe fn page_insert(gpa: PhyAddress, hva: *mut u8) {
+    unsafe { insert(gpa, hva, true) }
+}
+
+/// Unmap the guest physical page containing `gpa`, flushing the cpu TLBs if
+/// it was mapped.
+pub unsafe fn page_remove(gpa: PhyAddress) {
+    unsafe { remove(gpa, true) }
+}
+
+/// `page_insert` without the TLB flush, for replacing many pages at once (e.g.
+/// restoring a snapshot into new buffers).
+///
+/// The cpu TLBs can still hold the old host page, so they must be flushed
+/// before the cpu runs again, with `Cpu::set_state` or `Cpu::set_mode`.
+pub unsafe fn page_insert_no_flush(gpa: PhyAddress, hva: *mut u8) {
+    unsafe { insert(gpa, hva, false) }
+}
+
+/// `page_remove` without the TLB flush, see `page_insert_no_flush`.
+pub unsafe fn page_remove_no_flush(gpa: PhyAddress) {
+    unsafe { remove(gpa, false) }
 }
 
 #[unsafe(no_mangle)]
