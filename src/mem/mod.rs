@@ -87,7 +87,7 @@ pub unsafe fn guest_phy_translate(cpu: u32, gpa: PhyAddress) -> *mut u8 {
     unsafe {
         // i think this is needed because bochs will call into this with high bits
         // set?
-        let real_gpa = gpa & 0x000f_ffff_ffff_ffff;
+        let real_gpa = phy_mask(gpa);
 
         if let Some(hva) = resolve_hva_checked(real_gpa) {
             return hva;
