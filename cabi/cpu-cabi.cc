@@ -410,7 +410,7 @@ Bit64u cpu_get_tsc_aux(unsigned id) {
     return BX_CPU(id)->msr.tsc_aux;
 }
 
-void cpu_set_tsc_aux(unsigned id, Bit32u v) {
+void cpu_set_tsc_aux(unsigned id, Bit64u v) {
     BX_CPU(id)->msr.tsc_aux = v;
 }
 
