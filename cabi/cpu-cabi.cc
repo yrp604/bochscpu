@@ -620,7 +620,11 @@ void cpu_set_killbit(unsigned id) {
 }
 
 void cpu_clear_killbit(unsigned id) {
-    BX_CPU(id)->async_event = 0;
+    // don't clear async_event: it also carries pending events like a TF
+    // single step trap or an interrupt, setting it makes the cpu loop
+    // re-evaluate them at the next instruction boundary and clear it if
+    // there's nothing left
+    BX_CPU(id)->async_event = 1;
     bx_pc_system.kill_bochs_request = 0;
 }
 
