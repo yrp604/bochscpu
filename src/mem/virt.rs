@@ -5,36 +5,9 @@ use std::mem;
 use crate::mem::{chunked, phy_mask, phy_read_slice, phy_read_u64, phy_write};
 use crate::{Address, PhyAddress};
 
-const fn pml4_index(gva: Address) -> u64 {
-    gva >> (12 + (9 * 3)) & 0x1ff
-}
-
-const fn pdpt_index(gva: Address) -> u64 {
-    gva >> (12 + (9 * 2)) & 0x1ff
-}
-
-const fn pd_index(gva: Address) -> u64 {
-    gva >> (12 + (9 * 1)) & 0x1ff
-}
-
-const fn pt_index(gva: Address) -> u64 {
-    gva >> (12 + (9 * 0)) & 0x1ff
-}
-
-const fn base_flags(gpa: Address) -> (Address, u64) {
-    (phy_mask(gpa) & !0xfff, gpa & 0x1ff)
-}
-
-const fn pte_flags(pte: Address) -> (PhyAddress, u64) {
-    (phy_mask(pte) & !0xfff, pte & 0xfff)
-}
-
-const fn page_offset(gva: Address) -> u64 {
-    gva & 0xfff
-}
-
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub enum VirtMemError {
+    Pml5eNotPresent,
     Pml4eNotPresent,
     PdpteNotPresent,
     PdeNotPresent,
@@ -117,17 +90,7 @@ pub fn virt_read_slice_checked(
     gva: Address,
     buf: &mut [u8],
 ) -> Result<(), VirtMemError> {
-    debug_assert!(gva.checked_add(buf.len() as u64).is_some());
-
-    let mut off = 0;
-
-    for (start, sz) in chunked(gva, buf.len()) {
-        let gpa = virt_translate_checked(cr3, start)?;
-        phy_read_slice(gpa, &mut buf[off..off + sz]);
-        off += sz;
-    }
-
-    Ok(())
+    Paging::new(PagingMode::Level4, cr3).read(gva, buf)
 }
 
 pub fn virt_write(cr3: PhyAddress, gva: Address, buf: &[u8]) {
@@ -135,77 +98,176 @@ pub fn virt_write(cr3: PhyAddress, gva: Address, buf: &[u8]) {
 }
 
 pub fn virt_write_checked(cr3: PhyAddress, gva: Address, buf: &[u8]) -> Result<(), VirtMemError> {
-    debug_assert!(gva.checked_add(buf.len() as u64).is_some());
-
-    let mut off = 0;
-
-    for (start, sz) in chunked(gva, buf.len()) {
-        let gpa = virt_translate_checked(cr3, start)?;
-
-        phy_write(gpa, &buf[off..off + sz]);
-
-        off += sz;
-    }
-
-    Ok(())
+    Paging::new(PagingMode::Level4, cr3).write(gva, buf)
 }
 
 pub fn virt_translate(cr3: PhyAddress, gva: Address) -> PhyAddress {
     virt_translate_checked(cr3, gva).unwrap()
 }
 
+/// Translate with 4-level long mode paging, see `Paging` for the other modes
 pub fn virt_translate_checked(cr3: PhyAddress, gva: Address) -> Result<PhyAddress, VirtMemError> {
-    let (pml4_base, _) = base_flags(cr3);
+    Paging::new(PagingMode::Level4, cr3).translate(gva)
+}
 
-    let pml4e_addr = pml4_base + pml4_index(gva) * 8;
-    let pml4e = phy_read_u64(pml4e_addr);
+/// How the guest translates linear addresses
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+pub enum PagingMode {
+    /// CR0.PG clear, linear addresses are physical
+    Disabled,
+    /// 32-bit paging, with 4MB pages if pse (CR4.PSE) is set
+    Bits32 { pse: bool },
+    /// PAE paging outside long mode
+    Pae,
+    /// 4-level long mode paging
+    Level4,
+    /// 5-level long mode paging (CR4.LA57)
+    Level5,
+}
 
-    let (pdpt_base, pml4e_flags) = base_flags(pml4e);
+impl PagingMode {
+    /// The paging mode for these CR0, CR4 and EFER values
+    pub fn from_regs(cr0: u32, cr4: u64, efer: u32) -> Self {
+        const CR0_PG: u32 = 1 << 31;
+        const CR4_PSE: u64 = 1 << 4;
+        const CR4_PAE: u64 = 1 << 5;
+        const CR4_LA57: u64 = 1 << 12;
+        const EFER_LMA: u32 = 1 << 10;
 
-    if pml4e_flags & 1 == 0 {
-        return Err(VirtMemError::Pml4eNotPresent);
+        if cr0 & CR0_PG == 0 {
+            PagingMode::Disabled
+        } else if cr4 & CR4_PAE == 0 {
+            PagingMode::Bits32 {
+                pse: cr4 & CR4_PSE != 0,
+            }
+        } else if efer & EFER_LMA == 0 {
+            PagingMode::Pae
+        } else if cr4 & CR4_LA57 != 0 {
+            PagingMode::Level5
+        } else {
+            PagingMode::Level4
+        }
+    }
+}
+
+/// A guest address space: the paging mode and the cr3 to translate with.
+/// `Cpu::paging` returns the cpu's current one
+///
+/// Only the present bits are checked, not permissions or reserved bits. PAE
+/// PDPTEs are read from memory, where the cpu uses the copies it loaded on
+/// the last cr3 write
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Paging {
+    pub mode: PagingMode,
+    pub cr3: PhyAddress,
+}
+
+impl Paging {
+    pub const fn new(mode: PagingMode, cr3: PhyAddress) -> Self {
+        Self { mode, cr3 }
     }
 
-    let pdpte_addr = pdpt_base + pdpt_index(gva) * 8;
-    let pdpte = phy_read_u64(pdpte_addr);
-
-    let (pd_base, pdpte_flags) = base_flags(pdpte);
-
-    if pdpte_flags & 1 == 0 {
-        return Err(VirtMemError::PdpteNotPresent);
+    pub fn translate(&self, gva: Address) -> Result<PhyAddress, VirtMemError> {
+        match self.mode {
+            PagingMode::Disabled => Ok(gva & 0xffff_ffff),
+            PagingMode::Bits32 { pse } => translate_32(self.cr3, gva & 0xffff_ffff, pse),
+            PagingMode::Pae => {
+                let gva = gva & 0xffff_ffff;
+                let pdpte = phy_read_u64((self.cr3 & 0xffff_ffe0) + (gva >> 30) * 8);
+                if pdpte & 1 == 0 {
+                    return Err(VirtMemError::PdpteNotPresent);
+                }
+                walk(pdpte, gva, 2)
+            }
+            PagingMode::Level4 => walk(self.cr3, gva, 4),
+            PagingMode::Level5 => walk(self.cr3, gva, 5),
+        }
     }
 
-    // huge pages:
-    // 7 (PS) - Page size; must be 1 (otherwise, this entry references a page
-    // directory; see Table 4-1
-    if pdpte_flags & 1 << 7 != 0 {
-        return Ok((pd_base & 0xffff_ffff_c000_0000) + (gva & 0x3fff_ffff));
+    pub fn read(&self, gva: Address, buf: &mut [u8]) -> Result<(), VirtMemError> {
+        debug_assert!(gva.checked_add(buf.len() as u64).is_some());
+
+        let mut off = 0;
+
+        for (start, sz) in chunked(gva, buf.len()) {
+            let gpa = self.translate(start)?;
+            phy_read_slice(gpa, &mut buf[off..off + sz]);
+            off += sz;
+        }
+
+        Ok(())
     }
 
-    let pde_addr = pd_base + pd_index(gva) * 8;
-    let pde = phy_read_u64(pde_addr);
+    pub fn write(&self, gva: Address, buf: &[u8]) -> Result<(), VirtMemError> {
+        debug_assert!(gva.checked_add(buf.len() as u64).is_some());
 
-    let (pt_base, pde_flags) = base_flags(pde);
+        let mut off = 0;
 
-    if pde_flags & 1 == 0 {
+        for (start, sz) in chunked(gva, buf.len()) {
+            let gpa = self.translate(start)?;
+            phy_write(gpa, &buf[off..off + sz]);
+            off += sz;
+        }
+
+        Ok(())
+    }
+}
+
+// walk `levels` levels of 64-bit entries, starting at the table `top` points
+// to (cr3, or a PAE PDPTE). Level 1 is the page table
+fn walk(top: u64, gva: Address, levels: u32) -> Result<PhyAddress, VirtMemError> {
+    let mut table = phy_mask(top) & !0xfff;
+
+    for level in (1..=levels).rev() {
+        let shift = 12 + 9 * (level - 1);
+        let entry = phy_read_u64(table + ((gva >> shift) & 0x1ff) * 8);
+
+        if entry & 1 == 0 {
+            return Err(match level {
+                5 => VirtMemError::Pml5eNotPresent,
+                4 => VirtMemError::Pml4eNotPresent,
+                3 => VirtMemError::PdpteNotPresent,
+                2 => VirtMemError::PdeNotPresent,
+                _ => VirtMemError::PteNotPresent,
+            });
+        }
+
+        // PS in a PDPTE (1GB) or PDE (2MB) maps a large page
+        if level == 1 || ((level == 2 || level == 3) && entry & 1 << 7 != 0) {
+            let page_mask = (1 << shift) - 1;
+            return Ok((phy_mask(entry) & !page_mask) + (gva & page_mask));
+        }
+
+        table = phy_mask(entry) & !0xfff;
+    }
+
+    unreachable!("paging walk without a page table level")
+}
+
+fn translate_32(cr3: PhyAddress, gva: Address, pse: bool) -> Result<PhyAddress, VirtMemError> {
+    let pde = phy_read_u32((cr3 & 0xffff_f000) + (gva >> 22) * 4);
+
+    if pde & 1 == 0 {
         return Err(VirtMemError::PdeNotPresent);
     }
 
-    // large pages:
-    // 7 (PS) - Page size; must be 1 (otherwise, this entry references a page
-    // table; see Table 4-18
-    if pde_flags & 1 << 7 != 0 {
-        return Ok((pt_base & 0xffff_ffff_ffe0_0000) + (gva & 0x1f_ffff));
+    // 4MB page, PDE bits 21:13 are physical address bits 40:32 (PSE-36)
+    if pse && pde & 1 << 7 != 0 {
+        let base = (pde & 0xffc0_0000) | (pde & 0x003f_e000) << 19;
+        return Ok(base + (gva & 0x3f_ffff));
     }
 
-    let pte_addr = pt_base + pt_index(gva) * 8;
-    let pte = phy_read_u64(pte_addr);
+    let pte = phy_read_u32((pde & 0xffff_f000) + ((gva >> 12) & 0x3ff) * 4);
 
-    let (pte_paddr, pte_flags) = pte_flags(pte);
-
-    if pte_flags & 1 == 0 {
+    if pte & 1 == 0 {
         return Err(VirtMemError::PteNotPresent);
     }
 
-    Ok(pte_paddr + page_offset(gva))
+    Ok((pte & 0xffff_f000) + (gva & 0xfff))
+}
+
+fn phy_read_u32(gpa: PhyAddress) -> u64 {
+    let mut buf = [0; mem::size_of::<u32>()];
+    phy_read_slice(gpa, &mut buf);
+    u32::from_le_bytes(buf) as u64
 }
