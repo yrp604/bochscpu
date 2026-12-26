@@ -595,6 +595,9 @@ impl Cpu {
         }
     }
 
+    /// Set the whole cpu state, like `set_state`, but only flush the TLB and
+    /// update the mode if a register they depend on (cs, cr0, cr3, cr4, xcr0
+    /// or efer) changed. Useful when restoring the same snapshot repeatedly
     pub unsafe fn set_state_no_flush(&self, s: &State) {
         unsafe {
             self.set_seed(s.bochscpu_seed);
@@ -621,7 +624,10 @@ impl Cpu {
             self.set_ssp(s.ssp);
 
             self.set_es(s.es);
-            let deferred_flush = self.set_cs_deferred(s.cs);
+            // the control registers, efer and cs are set without updating
+            // the mode, and the mode updated once at the end if any of them
+            // changed, so it's never computed from a half applied state
+            let mut mode_changed = self.set_cs_deferred(s.cs);
             self.set_ss(s.ss);
             self.set_ds(s.ds);
             self.set_fs(s.fs);
@@ -639,18 +645,33 @@ impl Cpu {
             self.set_dr6(s.dr6);
             self.set_dr7(s.dr7);
 
-            self.set_cr0(s.cr0);
+            if self.cr0() != s.cr0 {
+                cpu_set_cr0(self.handle, s.cr0);
+                mode_changed = true;
+            }
             self.set_cr2(s.cr2);
-            self.set_cr3(s.cr3);
-            self.set_cr4(s.cr4);
+            if self.cr3() != s.cr3 {
+                cpu_set_cr3(self.handle, s.cr3);
+                mode_changed = true;
+            }
+            if self.cr4() != s.cr4 {
+                cpu_set_cr4(self.handle, s.cr4);
+                mode_changed = true;
+            }
             self.set_cr8(s.cr8);
-            self.set_xcr0(s.xcr0);
+            if self.xcr0() != s.xcr0 {
+                cpu_set_xcr0(self.handle, s.xcr0);
+                mode_changed = true;
+            }
 
             self.set_kernel_gs_base(s.kernel_gs_base);
             self.set_sysenter_cs(s.sysenter_cs);
             self.set_sysenter_esp(s.sysenter_esp);
             self.set_sysenter_eip(s.sysenter_eip);
-            self.set_efer(s.efer);
+            if self.efer() != s.efer {
+                cpu_set_efer(self.handle, s.efer);
+                mode_changed = true;
+            }
             self.set_star(s.star);
             self.set_lstar(s.lstar);
             self.set_cstar(s.cstar);
@@ -683,7 +704,7 @@ impl Cpu {
                 self.set_fp_st(ii, *f);
             }
 
-            if deferred_flush {
+            if mode_changed {
                 self.set_mode();
             }
         }
@@ -1172,7 +1193,12 @@ impl Cpu {
     }
 
     pub unsafe fn set_cr3(&self, v: Address) {
-        unsafe { cpu_set_cr3(self.handle, v) }
+        unsafe {
+            if self.cr3() != v {
+                cpu_set_cr3(self.handle, v);
+                self.set_mode();
+            }
+        }
     }
 
     pub unsafe fn cr4(&self) -> u64 {
@@ -1180,7 +1206,12 @@ impl Cpu {
     }
 
     pub unsafe fn set_cr4(&self, v: u64) {
-        unsafe { cpu_set_cr4(self.handle, v) }
+        unsafe {
+            if self.cr4() != v {
+                cpu_set_cr4(self.handle, v);
+                self.set_mode();
+            }
+        }
     }
 
     pub unsafe fn cr8(&self) -> u64 {
@@ -1206,11 +1237,11 @@ impl Cpu {
 
     /// Update the internal bochs cpu mode
     ///
-    /// This corresponds to the bochs function `handleCpuModeChange()`, and is
-    /// implicitly called via `set_cs`, `set_cr0`, or `set_efer`. By my
-    /// understanding, these are the only functions which can result in a cpu
-    /// mode change, but the function is exposed in case I've missed some. If
-    /// you find some context where you need to call it, please file a bug.
+    /// This flushes the TLB and recomputes everything bochs derives from the
+    /// control registers (bochs' `handleCpuContextChange()`). It's called
+    /// implicitly when `set_cs`, `set_cr0`, `set_cr3`, `set_cr4`, `set_xcr0`
+    /// or `set_efer` change the value, and by `set_state`, but is exposed in
+    /// case some other change needs it. If you find one, please file a bug.
     pub unsafe fn set_mode(&self) {
         unsafe { cpu_set_mode(self.handle) }
     }
@@ -1220,7 +1251,12 @@ impl Cpu {
     }
 
     pub unsafe fn set_xcr0(&self, v: u32) {
-        unsafe { cpu_set_xcr0(self.handle, v) }
+        unsafe {
+            if self.xcr0() != v {
+                cpu_set_xcr0(self.handle, v);
+                self.set_mode();
+            }
+        }
     }
 
     // msrs
