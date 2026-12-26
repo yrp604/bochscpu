@@ -88,8 +88,8 @@ unsafe extern "C" {
     fn cpu_set_cr2(id: u32, val: Address);
     fn cpu_get_cr3(id: u32) -> Address;
     fn cpu_set_cr3(id: u32, val: Address);
-    fn cpu_get_cr4(id: u32) -> u32;
-    fn cpu_set_cr4(id: u32, val: u32);
+    fn cpu_get_cr4(id: u32) -> u64;
+    fn cpu_set_cr4(id: u32, val: u64);
     fn cpu_get_cr8(id: u32) -> u32;
     fn cpu_set_cr8(id: u32, val: u32);
     fn cpu_get_efer(id: u32) -> u32;
@@ -115,8 +115,8 @@ unsafe extern "C" {
     fn cpu_set_fmask(id: u32, val: u32);
     fn cpu_get_tsc(id: u32) -> u64;
     fn cpu_set_tsc(id: u32, val: u64);
-    fn cpu_get_tsc_aux(id: u32) -> u32;
-    fn cpu_set_tsc_aux(id: u32, val: u32);
+    fn cpu_get_tsc_aux(id: u32) -> u64;
+    fn cpu_set_tsc_aux(id: u32, val: u64);
     fn cpu_get_apicbase(id: u32) -> PhyAddress;
     fn cpu_set_apicbase(id: u32, val: PhyAddress);
     fn cpu_get_pat(id: u32) -> u64;
@@ -1175,11 +1175,11 @@ impl Cpu {
         unsafe { cpu_set_cr3(self.handle, v) }
     }
 
-    pub unsafe fn cr4(&self) -> u32 {
+    pub unsafe fn cr4(&self) -> u64 {
         unsafe { cpu_get_cr4(self.handle) }
     }
 
-    pub unsafe fn set_cr4(&self, v: u32) {
+    pub unsafe fn set_cr4(&self, v: u64) {
         unsafe { cpu_set_cr4(self.handle, v) }
     }
 
@@ -1314,11 +1314,11 @@ impl Cpu {
     }
 
     pub unsafe fn tsc_aux(&self) -> u64 {
-        unsafe { cpu_get_tsc_aux(self.handle) as _ }
+        unsafe { cpu_get_tsc_aux(self.handle) }
     }
 
     pub unsafe fn set_tsc_aux(&self, v: u64) {
-        unsafe { cpu_set_tsc_aux(self.handle, v as _) }
+        unsafe { cpu_set_tsc_aux(self.handle, v) }
     }
 
     pub unsafe fn cet_control_u(&self) -> u64 {
