@@ -14,8 +14,12 @@ extern "C" {
 extern "C" {
 // The host page backing gpa was replaced or removed. Bochs caches host
 // pointers into guest memory (TLBs, prefetch queue, stack cache) and decoded
-// instructions (trace cache), so drop anything that could still refer to it.
-void mem_page_changed(bx_phy_address gpa) {
+// instructions (trace and instruction caches), so drop anything that could
+// still refer to it. With flush_tlb false the caller flushes the TLBs later,
+// once for a batch of pages. The decoded instruction caches can't be batched,
+// bochs never flushes its physically indexed icache and relies on the per page
+// write stamps instead.
+void mem_page_changed(bx_phy_address gpa, bool flush_tlb) {
     for (unsigned i = 0; i < BX_SMP_PROCESSORS; i++) {
         BX_CPU_C *c = BX_CPU(i);
         // traceCache is allocated by initialize(), before that nothing is
@@ -24,8 +28,10 @@ void mem_page_changed(bx_phy_address gpa) {
             return;
     }
 
-    for (unsigned i = 0; i < BX_SMP_PROCESSORS; i++)
-        BX_CPU(i)->TLB_flush();
+    if (flush_tlb) {
+        for (unsigned i = 0; i < BX_SMP_PROCESSORS; i++)
+            BX_CPU(i)->TLB_flush();
+    }
 
     pageWriteStampTable.decWriteStamp(gpa);
 }
