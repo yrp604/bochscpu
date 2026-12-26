@@ -608,6 +608,20 @@ Bit32u cpu_get_cpu_mode(unsigned id) {
     return BX_CPU(id)->get_cpu_mode();
 }
 
+Bit64u cpu_get_opmask(unsigned id, unsigned reg) {
+#if BX_SUPPORT_EVEX
+    return BX_CPU(id)->opmask[reg].rrx;
+#else
+    return 0;
+#endif
+}
+
+void cpu_set_opmask(unsigned id, unsigned reg, Bit64u v) {
+#if BX_SUPPORT_EVEX
+    BX_CPU(id)->opmask[reg].rrx = v;
+#endif
+}
+
 Bit32u cpu_get_mxcsr(unsigned id) {
     return BX_CPU(id)->mxcsr.mxcsr;
 }
