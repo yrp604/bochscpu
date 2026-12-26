@@ -105,9 +105,11 @@ fn init_params_string() -> SyncUnsafeCell<BTreeMap<&'static str, ParamString>> {
 
     // this key just needs to exist, doesnt need to be a valid file name
     m.insert("cpu.msrs", ParamString::new(c"msrs", c""));
+    // bochs reads this unconditionally. Empty means no override: every cpu
+    // model reports its own brand string, and it isn't configurable
     m.insert(
         "cpu.brand_string",
-        ParamString::new(c"Intel(R) Core(TM) i7-7800X CPU @ 3.50GHz", c""),
+        ParamString::new(c"brand_string", c""),
     );
 
     m.insert("cpu.add_features", ParamString::new(c"add_features", c""));
