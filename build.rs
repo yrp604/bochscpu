@@ -95,6 +95,27 @@ fn unpack_bochscpu_build(tempfile: File) {
     archive.extract(".").unwrap();
 }
 
+// bochs picks the cpu model by its index in cpudb.h, so generate the
+// cpu.model choices from that header instead of keeping a copy that drifts
+// whenever upstream adds a model
+fn gen_cpu_models(out_dir: &str) {
+    let hdr = std::fs::read_to_string("bochs/cpudb.h").unwrap();
+    let models: Vec<&str> = hdr
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("bx_define_cpudb(")?.strip_suffix(')'))
+        .collect();
+    assert!(!models.is_empty(), "no cpu models in bochs/cpudb.h");
+
+    let mut s = String::from("static CPU_MODELS: &[&std::ffi::CStr] = &[\n");
+    for m in models {
+        s += &format!("    c\"{}\",\n", m);
+    }
+    s += "];\n";
+
+    std::fs::write(std::path::Path::new(out_dir).join("cpu_models.rs"), s).unwrap();
+    println!("cargo:rerun-if-changed=bochs/cpudb.h");
+}
+
 fn main() {
     if !std::fs::exists("./lib").unwrap() {
         let zip = match env::var("BOCHSCPU_BUILD_ARTIFACT_PATH") {
@@ -110,6 +131,8 @@ fn main() {
 
     let out_dir = env::var("OUT_DIR").unwrap();
     println!("cargo:rustc-link-search=native={}", out_dir);
+
+    gen_cpu_models(&out_dir);
 
     // TODO figure out why the CFLAGS arent being inherited...
     // .flag("-fsanitize=address").flag("-Wno-unused-parameter")
