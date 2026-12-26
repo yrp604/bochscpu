@@ -94,20 +94,18 @@ pub fn virt_read_checked(
     debug_assert!(gva.checked_add(sz as u64).is_some());
 
     let len = buf.len();
-    buf.reserve(sz);
+    // zero fill rather than set_len over uninitialised memory: making a
+    // slice of it to read into is undefined behaviour
+    buf.resize(len + sz, 0);
 
-    unsafe {
-        buf.set_len(len + sz);
+    let r = virt_read_slice_checked(cr3, gva, &mut buf[len..]);
 
-        let r = virt_read_slice_checked(cr3, gva, &mut buf[len..len + sz]);
-
-        // if we errored, roll the length back to the original
-        if r.is_err() {
-            buf.set_len(len);
-        }
-
-        r
+    // if we errored, roll the length back to the original
+    if r.is_err() {
+        buf.truncate(len);
     }
+
+    r
 }
 
 pub fn virt_read_slice(cr3: PhyAddress, gva: Address, buf: &mut [u8]) {
