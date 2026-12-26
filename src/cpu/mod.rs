@@ -354,7 +354,16 @@ pub struct Cpu {
 }
 
 impl Cpu {
+    /// Create the cpu with the given id, which must be below `NUM_CPUS` (so
+    /// currently 0, bochs is built without SMP support)
     pub unsafe fn new(id: u32) -> Self {
+        assert!(
+            (id as usize) < NUM_CPUS,
+            "cpu id {} out of range, bochscpu supports {} cpu(s)",
+            id,
+            NUM_CPUS
+        );
+
         unsafe {
             cpu_new(id);
 

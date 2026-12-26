@@ -3,7 +3,9 @@ extern crate ctor;
 #[macro_use]
 extern crate log;
 
-pub const NUM_CPUS: usize = 255;
+/// Number of cpus. bochscpu-build configures bochs without SMP support, so
+/// there is a single cpu, and every BX_CPU(id) refers to it
+pub const NUM_CPUS: usize = 1;
 
 pub type Address = u64;
 pub type PhyAddress = u64;
