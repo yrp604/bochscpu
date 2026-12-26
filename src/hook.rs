@@ -163,8 +163,17 @@ pub enum MemAccess {
     Write = 1,
     Execute = 2,
     RW = 3,
+    // CET shadow stack accesses
+    ShadowStackRead = 4,
+    ShadowStackWrite = 5,
+    ShadowStackInvalid = 6,
+    ShadowStackRW = 7,
+    // supervisor accesses to system data structures (GDT, IDT, TSS, ...)
+    ImplicitSupervisorRead = 8,
+    ImplicitSupervisorWrite = 9,
 }
 
+// values from the access type enum in bochs.h
 impl From<u32> for MemAccess {
     fn from(i: u32) -> Self {
         match i {
@@ -172,7 +181,13 @@ impl From<u32> for MemAccess {
             1 => MemAccess::Write,
             2 => MemAccess::Execute,
             3 => MemAccess::RW,
-            _ => unsafe { unreachable_unchecked() },
+            4 => MemAccess::ShadowStackRead,
+            5 => MemAccess::ShadowStackWrite,
+            6 => MemAccess::ShadowStackInvalid,
+            7 => MemAccess::ShadowStackRW,
+            8 => MemAccess::ImplicitSupervisorRead,
+            9 => MemAccess::ImplicitSupervisorWrite,
+            _ => unreachable!("unknown bochs memory access type {}", i),
         }
     }
 }
