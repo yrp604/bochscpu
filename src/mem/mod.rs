@@ -14,8 +14,12 @@ pub use virt::*;
 // benchmarks fnvhash + hashbrown seems to be the winning combo
 mod fastmap64_mem;
 use fastmap64_mem::page_insert as mem_insert;
-pub use fastmap64_mem::page_remove;
+use fastmap64_mem::page_remove as mem_remove;
 use fastmap64_mem::{resolve_hva, resolve_hva_checked};
+
+unsafe extern "C-unwind" {
+    fn mem_page_changed(gpa: PhyAddress);
+}
 
 pub const fn phy_mask(gpa: PhyAddress) -> PhyAddress {
     gpa & 0x000f_ffff_ffff_ffff
@@ -40,7 +44,20 @@ pub unsafe fn page_insert(gpa: PhyAddress, hva: *mut u8) {
     unsafe {
         assert_eq!(hva.align_offset(0x1000), 0);
 
-        mem_insert(gpa, hva)
+        // bochs may still hold pointers into, or code decoded from, the old page
+        if let Some(old) = mem_insert(gpa, hva)
+            && old != hva
+        {
+            mem_page_changed(page_off(gpa).0);
+        }
+    }
+}
+
+pub unsafe fn page_remove(gpa: PhyAddress) {
+    unsafe {
+        if mem_remove(gpa).is_some() {
+            mem_page_changed(page_off(gpa).0);
+        }
     }
 }
 
