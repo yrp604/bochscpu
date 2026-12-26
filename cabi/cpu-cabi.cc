@@ -5,6 +5,7 @@
 #include "bochs.h"
 #include "cpu/cpu.h"
 #include "cpu/apic.h"
+#include "memory/memory-bochs.h"
 #include "pc_system.h"
 
 typedef BX_CPU_C *BX_CPU_C_PTR;
@@ -69,16 +70,29 @@ void cpu_bail(unsigned id) {
 void cpu_set_mode(unsigned id) {
     BX_CPU_C *c = BX_CPU(id);
 
-    c->TLB_flush();
-
-#if BX_CPU_LEVEL >= 4
-    c->handleAlignmentCheck(/* CR0.AC reloaded */);
-#endif
-
-    c->handleCpuModeChange();
+    // what bochs does after loading a whole new context (vm entry and exit,
+    // rsm): flush the tlb, prefetch queue and stack cache, and recompute
+    // everything derived from the control registers, efer and xcr0 (cpu,
+    // alignment check, fpu/sse/avx and mpx modes, linear address width)
+    c->handleCpuContextChange();
 
 #if BX_CPU_LEVEL >= 6
-    c->handleSseModeChange();
+    // PAE paging takes the PDPTEs from registers bochs loads when cr3 is
+    // written (or cr0/cr4 change paging), not from memory, so load them.
+    // Not with CheckPDPTR(cr3): it reads through the instrumented physical
+    // access path, which would run phy_access hooks, and act on pending hook
+    // events, outside of a run
+    if (c->cr0.get_PG() && c->cr4.get_PAE() && !c->long_mode()) {
+        bx_phy_address pdpt = c->cr3 & 0xffffffe0;
+
+        for (unsigned n = 0; n < 4; n++)
+            BX_MEM(0)->readPhysicalPage(c, pdpt + n * 8, 8, &c->PDPTR_CACHE.entry[n]);
+    }
+#endif
+
+#if BX_SUPPORT_PKEYS
+    // the unpacked protection keys depend on CR4.PKE/PKS
+    c->set_PKeys(c->pkru, c->pkrs);
 #endif
 }
 
