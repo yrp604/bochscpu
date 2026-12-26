@@ -1,9 +1,8 @@
 use std::error::Error;
 use std::fmt;
-use std::iter;
 use std::mem;
 
-use crate::mem::{phy_mask, phy_read_slice, phy_read_u64, phy_write};
+use crate::mem::{chunked, phy_mask, phy_read_slice, phy_read_u64, phy_write};
 use crate::{Address, PhyAddress};
 
 const fn pml4_index(gva: Address) -> u64 {
@@ -80,32 +79,6 @@ pub fn virt_read_u8(cr3: PhyAddress, gva: Address) -> u8 {
     let mut buf = [0; mem::size_of::<u8>()];
     virt_read_slice(cr3, gva, &mut buf);
     u8::from_le_bytes(buf)
-}
-
-fn chunked(start: Address, sz: usize) -> impl Iterator<Item = (Address, usize)> {
-    debug_assert!(start.checked_add(sz as u64).is_some());
-
-    let mut remaining = sz;
-    let mut base = start;
-
-    iter::from_fn(move || {
-        if remaining == 0 {
-            None
-        } else {
-            let chunk_base = base;
-
-            let chunk_sz = if base as usize + remaining > (base as usize & !0xfff) + 0x1000 {
-                ((base & !0xfff) + 0x1000 - base) as usize
-            } else {
-                remaining
-            };
-
-            base += chunk_sz as Address;
-            remaining -= chunk_sz;
-
-            Some((chunk_base, chunk_sz))
-        }
-    })
 }
 
 pub fn virt_read(cr3: PhyAddress, gva: Address, buf: &mut Vec<u8>, sz: usize) {
