@@ -100,10 +100,12 @@ jobs:
       - if: matrix.build == 'debug'
         env:
           RUSTFLAGS: ${{ matrix.variant.crt == 'MT' && '-C target-feature=+crt-static' || '' }}
+        # the bench builds its own copy of bochscpu, in its profile, so run it
+        # in debug here or the debug build is never exercised
         run: |
           cargo build
           git clone -b ${{ env.DEP_BRANCH == 'dev' && 'dev' || 'master' }} https://github.com/yrp604/bochscpu-bench ../bochscpu-bench
-          cd ../bochscpu-bench ; cargo run --release ; cd ../bochscpu
+          cd ../bochscpu-bench ; cargo run ; cd ../bochscpu
 
       - if: matrix.build == 'release'
         env:
