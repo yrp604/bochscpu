@@ -142,8 +142,15 @@ pub enum PrefetchHint {
     T0 = 1,
     T1 = 2,
     T2 = 3,
+    // 0f 18 /4 - /7, reserved hints that execute as a prefetch
+    Hint4 = 4,
+    Hint5 = 5,
+    Hint6 = 6,
+    Hint7 = 7,
 }
 
+// values from BX_Instr_PrefetchHINT in cpu/cpu.h, bochs passes the modrm reg
+// field of 0f 18
 impl From<u32> for PrefetchHint {
     fn from(i: u32) -> Self {
         match i {
@@ -151,7 +158,11 @@ impl From<u32> for PrefetchHint {
             1 => PrefetchHint::T0,
             2 => PrefetchHint::T1,
             3 => PrefetchHint::T2,
-            _ => unsafe { unreachable_unchecked() },
+            4 => PrefetchHint::Hint4,
+            5 => PrefetchHint::Hint5,
+            6 => PrefetchHint::Hint6,
+            7 => PrefetchHint::Hint7,
+            _ => unreachable!("unknown bochs prefetch hint {}", i),
         }
     }
 }
