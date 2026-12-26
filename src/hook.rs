@@ -277,6 +277,10 @@ pub trait Hooks {
     fn wrmsr(&mut self, _id: u32, _msr: u32, _val: u64) {}
 
     fn vmexit(&mut self, _id: u32, _reason: u32, _qualification: u64) {}
+
+    /// AMD SVM #VMEXIT. `reason` is the SVM exit code, -1 (`SVM_VMEXIT_INVALID`)
+    /// when VMRUN fails its guest state checks
+    fn svm_vmexit(&mut self, _id: u32, _reason: i64, _exitinfo1: u64, _exitinfo2: u64) {}
 }
 
 static HOOKS: SyncUnsafeCell<Vec<&mut dyn Hooks>> = SyncUnsafeCell::new(Vec::new());
@@ -772,6 +776,29 @@ unsafe extern "C-unwind" fn bx_instr_vmexit(cpu: u32, reason: u32, qualification
         hooks()
             .iter_mut()
             .for_each(|x| x.vmexit(cpu, reason, qualification));
+
+        if let Some(e) = hook_event(cpu).take() {
+            match e {
+                HookEvent::Stop | HookEvent::SetPc => cpu_bail(cpu),
+                HookEvent::Exception(vector, error) => {
+                    cpu_exception(cpu, vector, error.unwrap_or(0))
+                }
+            }
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C-unwind" fn bx_instr_svm_vmexit(
+    cpu: u32,
+    reason: i64,
+    exitinfo1: u64,
+    exitinfo2: u64,
+) {
+    unsafe {
+        hooks()
+            .iter_mut()
+            .for_each(|x| x.svm_vmexit(cpu, reason, exitinfo1, exitinfo2));
 
         if let Some(e) = hook_event(cpu).take() {
             match e {
