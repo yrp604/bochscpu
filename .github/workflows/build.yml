@@ -40,7 +40,6 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ~/.cache/pip/
             target/
           key: bxcpu-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
@@ -94,7 +93,7 @@ jobs:
       - if: startsWith(matrix.variant.os, 'ubuntu')
         run: |
           sudo apt update
-          sudo apt install -y build-essential pkg-config libssl-dev cmake g++
+          sudo apt install -y build-essential pkg-config g++
 
       - if: matrix.build == 'debug'
         env:
