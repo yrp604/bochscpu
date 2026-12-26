@@ -1,8 +1,9 @@
+use std::iter;
 use std::slice;
 
-use crate::PhyAddress;
 use crate::cpu::{cpu_bail, cpu_killbit};
 use crate::syncunsafecell::SyncUnsafeCell;
+use crate::{Address, PhyAddress};
 
 mod phy;
 pub use phy::*;
@@ -24,6 +25,34 @@ pub const fn phy_mask(gpa: PhyAddress) -> PhyAddress {
 #[ctor]
 static FAULT: SyncUnsafeCell<Box<dyn FnMut(PhyAddress)>> =
     unsafe { SyncUnsafeCell::new(Box::new(|_| panic!("no missing_page function set"))) };
+
+// split [start, start + sz) at page boundaries, guest pages are not
+// necessarily contiguous in host memory
+pub(crate) fn chunked(start: Address, sz: usize) -> impl Iterator<Item = (Address, usize)> {
+    debug_assert!(start.checked_add(sz as u64).is_some());
+
+    let mut remaining = sz;
+    let mut base = start;
+
+    iter::from_fn(move || {
+        if remaining == 0 {
+            None
+        } else {
+            let chunk_base = base;
+
+            let chunk_sz = if base as usize + remaining > (base as usize & !0xfff) + 0x1000 {
+                ((base & !0xfff) + 0x1000 - base) as usize
+            } else {
+                remaining
+            };
+
+            base += chunk_sz as Address;
+            remaining -= chunk_sz;
+
+            Some((chunk_base, chunk_sz))
+        }
+    })
+}
 
 const fn page_off(a: PhyAddress) -> (PhyAddress, usize) {
     (a & !0xfff, a as usize & 0xfff)
