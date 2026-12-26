@@ -8,9 +8,7 @@ use std::env;
 use std::io;
 use std::fs::File;
 
-fn get_bochscpu_build_url(version: Option<&str>) -> (String, String) {
-    let version = version.unwrap_or("latest");
-
+fn get_bochscpu_build_url(version: &str) -> String {
     let url = format!(
         "https://api.github.com/repos/yrp604/bochscpu-build/releases/{}",
         version
@@ -70,10 +68,7 @@ fn get_bochscpu_build_url(version: Option<&str>) -> (String, String) {
         .find(|x| x["name"] == filename)
         .unwrap();
 
-    (
-        asset["name"].as_str().unwrap().to_string(),
-        asset["browser_download_url"].as_str().unwrap().to_string(),
-    )
+    asset["browser_download_url"].as_str().unwrap().to_string()
 }
 
 fn download_bochscpu_build(url: &str) -> File {
@@ -162,7 +157,7 @@ fn main() {
             Ok(path) => File::open(path).unwrap(),
             Err(_) => {
                 let ver = std::env::var("BOCHSCPU_BUILD_VERSION").unwrap_or("latest".to_string());
-                let (_fname, url) = get_bochscpu_build_url(Some(ver.as_str()));
+                let url = get_bochscpu_build_url(&ver);
                 download_bochscpu_build(url.as_str())
             }
         };
