@@ -1,5 +1,4 @@
 use std::ffi::c_void;
-use std::hint::unreachable_unchecked;
 use std::mem;
 use std::slice;
 
@@ -40,7 +39,7 @@ impl From<u32> for ResetSource {
         match i {
             10 => ResetSource::Software,
             11 => ResetSource::Hardware,
-            _ => unsafe { unreachable_unchecked() },
+            _ => unreachable!("unknown bochs reset type {}", i),
         }
     }
 }
@@ -81,7 +80,7 @@ impl From<u32> for Branch {
             21 => Branch::Sysenter,
             22 => Branch::Sysexit,
             23 => Branch::Uiret,
-            _ => unsafe { unreachable_unchecked() },
+            _ => unreachable!("unknown bochs branch type {}", i),
         }
     }
 }
@@ -112,7 +111,7 @@ impl From<u32> for TlbCntrl {
             16 => TlbCntrl::InvEpt,
             17 => TlbCntrl::InvVpid,
             18 => TlbCntrl::InvPcid,
-            _ => unsafe { unreachable_unchecked() },
+            _ => unreachable!("unknown bochs tlb control type {}", i),
         }
     }
 }
@@ -129,7 +128,7 @@ impl From<u32> for CacheCntrl {
         match i {
             10 => CacheCntrl::Invd,
             11 => CacheCntrl::Wbind,
-            _ => unsafe { unreachable_unchecked() },
+            _ => unreachable!("unknown bochs cache control type {}", i),
         }
     }
 }
@@ -228,7 +227,7 @@ impl From<u32> for MemType {
             6 => MemType::Wb,
             7 => MemType::UcWeak,
             8 => MemType::Invalid,
-            _ => unsafe { unreachable_unchecked() },
+            _ => unreachable!("unknown bochs memory type {}", i),
         }
     }
 }
