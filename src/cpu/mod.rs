@@ -88,8 +88,8 @@ unsafe extern "C" {
     fn cpu_set_cr2(id: u32, val: Address);
     fn cpu_get_cr3(id: u32) -> Address;
     fn cpu_set_cr3(id: u32, val: Address);
-    fn cpu_get_cr4(id: u32) -> u32;
-    fn cpu_set_cr4(id: u32, val: u32);
+    fn cpu_get_cr4(id: u32) -> u64;
+    fn cpu_set_cr4(id: u32, val: u64);
     fn cpu_get_cr8(id: u32) -> u32;
     fn cpu_set_cr8(id: u32, val: u32);
     fn cpu_get_efer(id: u32) -> u32;
@@ -115,8 +115,8 @@ unsafe extern "C" {
     fn cpu_set_fmask(id: u32, val: u32);
     fn cpu_get_tsc(id: u32) -> u64;
     fn cpu_set_tsc(id: u32, val: u64);
-    fn cpu_get_tsc_aux(id: u32) -> u32;
-    fn cpu_set_tsc_aux(id: u32, val: u32);
+    fn cpu_get_tsc_aux(id: u32) -> u64;
+    fn cpu_set_tsc_aux(id: u32, val: u64);
     fn cpu_get_apicbase(id: u32) -> PhyAddress;
     fn cpu_set_apicbase(id: u32, val: PhyAddress);
     fn cpu_get_pat(id: u32) -> u64;
@@ -124,6 +124,8 @@ unsafe extern "C" {
 
     fn cpu_get_zmm(id: u32, reg: u32, val: *mut u64);
     fn cpu_set_zmm(id: u32, reg: u32, val: *const u64);
+    fn cpu_get_opmask(id: u32, reg: u32) -> u64;
+    fn cpu_set_opmask(id: u32, reg: u32, val: u64);
     fn cpu_get_mxcsr(id: u32) -> u32;
     fn cpu_set_mxcsr(id: u32, val: u32);
     fn cpu_get_mxcsr_mask(id: u32) -> u32;
@@ -261,18 +263,15 @@ pub(crate) struct Tracking {
     pub(crate) state: RunState,
 }
 
-impl Default for Tracking {
-    fn default() -> Self {
-        Self {
-            seed: 0,
-            state: RunState::Stop,
-        }
-    }
+impl Tracking {
+    const DEFAULT: Self = Self {
+        seed: 0,
+        state: RunState::Stop,
+    };
 }
 
-#[ctor]
-static CPU_TRACKING: SyncUnsafeCell<Vec<Tracking>> =
-    unsafe { SyncUnsafeCell::new(vec![Tracking::default(); NUM_CPUS]) };
+static CPU_TRACKING: SyncUnsafeCell<[Tracking; NUM_CPUS]> =
+    SyncUnsafeCell::new([Tracking::DEFAULT; NUM_CPUS]);
 
 unsafe fn cpu_tracking(id: u32) -> &'static mut Tracking {
     unsafe { &mut ptr_to_ref_mut(CPU_TRACKING.0.get())[id as usize] }
@@ -356,8 +355,21 @@ pub struct Cpu {
     handle: u32,
 }
 
+fn check_id(id: u32) {
+    assert!(
+        (id as usize) < NUM_CPUS,
+        "cpu id {} out of range, bochscpu supports {} cpu(s)",
+        id,
+        NUM_CPUS
+    );
+}
+
 impl Cpu {
+    /// Create the cpu with the given id, which must be below `NUM_CPUS` (so
+    /// currently 0, bochs is built without SMP support)
     pub unsafe fn new(id: u32) -> Self {
+        check_id(id);
+
         unsafe {
             cpu_new(id);
 
@@ -383,7 +395,11 @@ impl Cpu {
         }
     }
 
+    /// Refer to the already created cpu with the given id, which must be
+    /// below `NUM_CPUS`, see `new`
     pub fn from(id: u32) -> Self {
+        check_id(id);
+
         Self { handle: id }
     }
 
@@ -594,10 +610,24 @@ impl Cpu {
                 pl2_ssp: self.pl2_ssp(),
                 pl3_ssp: self.pl3_ssp(),
                 interrupt_ssp_table: self.interrupt_ssp_table(),
+
+                opmask: [
+                    self.opmask(0),
+                    self.opmask(1),
+                    self.opmask(2),
+                    self.opmask(3),
+                    self.opmask(4),
+                    self.opmask(5),
+                    self.opmask(6),
+                    self.opmask(7),
+                ],
             }
         }
     }
 
+    /// Set the whole cpu state, like `set_state`, but only flush the TLB and
+    /// update the mode if a register they depend on (cs, cr0, cr3, cr4, xcr0
+    /// or efer) changed. Useful when restoring the same snapshot repeatedly
     pub unsafe fn set_state_no_flush(&self, s: &State) {
         unsafe {
             self.set_seed(s.bochscpu_seed);
@@ -624,7 +654,10 @@ impl Cpu {
             self.set_ssp(s.ssp);
 
             self.set_es(s.es);
-            let deferred_flush = self.set_cs_deferred(s.cs);
+            // the control registers, efer and cs are set without updating
+            // the mode, and the mode updated once at the end if any of them
+            // changed, so it's never computed from a half applied state
+            let mut mode_changed = self.set_cs_deferred(s.cs);
             self.set_ss(s.ss);
             self.set_ds(s.ds);
             self.set_fs(s.fs);
@@ -642,18 +675,33 @@ impl Cpu {
             self.set_dr6(s.dr6);
             self.set_dr7(s.dr7);
 
-            self.set_cr0(s.cr0);
+            if self.cr0() != s.cr0 {
+                cpu_set_cr0(self.handle, s.cr0);
+                mode_changed = true;
+            }
             self.set_cr2(s.cr2);
-            self.set_cr3(s.cr3);
-            self.set_cr4(s.cr4);
+            if self.cr3() != s.cr3 {
+                cpu_set_cr3(self.handle, s.cr3);
+                mode_changed = true;
+            }
+            if self.cr4() != s.cr4 {
+                cpu_set_cr4(self.handle, s.cr4);
+                mode_changed = true;
+            }
             self.set_cr8(s.cr8);
-            self.set_xcr0(s.xcr0);
+            if self.xcr0() != s.xcr0 {
+                cpu_set_xcr0(self.handle, s.xcr0);
+                mode_changed = true;
+            }
 
             self.set_kernel_gs_base(s.kernel_gs_base);
             self.set_sysenter_cs(s.sysenter_cs);
             self.set_sysenter_esp(s.sysenter_esp);
             self.set_sysenter_eip(s.sysenter_eip);
-            self.set_efer(s.efer);
+            if self.efer() != s.efer {
+                cpu_set_efer(self.handle, s.efer);
+                mode_changed = true;
+            }
             self.set_star(s.star);
             self.set_lstar(s.lstar);
             self.set_cstar(s.cstar);
@@ -674,6 +722,9 @@ impl Cpu {
             for (ii, z) in (s.zmm).iter().enumerate() {
                 self.set_zmm(ii, *z);
             }
+            for (ii, k) in (s.opmask).iter().enumerate() {
+                self.set_opmask(ii, *k);
+            }
             self.set_mxcsr(s.mxcsr);
             self.set_mxcsr_mask(s.mxcsr_mask);
 
@@ -686,7 +737,7 @@ impl Cpu {
                 self.set_fp_st(ii, *f);
             }
 
-            if deferred_flush {
+            if mode_changed {
                 self.set_mode();
             }
         }
@@ -1175,15 +1226,25 @@ impl Cpu {
     }
 
     pub unsafe fn set_cr3(&self, v: Address) {
-        unsafe { cpu_set_cr3(self.handle, v) }
+        unsafe {
+            if self.cr3() != v {
+                cpu_set_cr3(self.handle, v);
+                self.set_mode();
+            }
+        }
     }
 
-    pub unsafe fn cr4(&self) -> u32 {
+    pub unsafe fn cr4(&self) -> u64 {
         unsafe { cpu_get_cr4(self.handle) }
     }
 
-    pub unsafe fn set_cr4(&self, v: u32) {
-        unsafe { cpu_set_cr4(self.handle, v) }
+    pub unsafe fn set_cr4(&self, v: u64) {
+        unsafe {
+            if self.cr4() != v {
+                cpu_set_cr4(self.handle, v);
+                self.set_mode();
+            }
+        }
     }
 
     pub unsafe fn cr8(&self) -> u64 {
@@ -1209,11 +1270,11 @@ impl Cpu {
 
     /// Update the internal bochs cpu mode
     ///
-    /// This corresponds to the bochs function `handleCpuModeChange()`, and is
-    /// implicitly called via `set_cs`, `set_cr0`, or `set_efer`. By my
-    /// understanding, these are the only functions which can result in a cpu
-    /// mode change, but the function is exposed in case I've missed some. If
-    /// you find some context where you need to call it, please file a bug.
+    /// This flushes the TLB and recomputes everything bochs derives from the
+    /// control registers (bochs' `handleCpuContextChange()`). It's called
+    /// implicitly when `set_cs`, `set_cr0`, `set_cr3`, `set_cr4`, `set_xcr0`
+    /// or `set_efer` change the value, and by `set_state`, but is exposed in
+    /// case some other change needs it. If you find one, please file a bug.
     pub unsafe fn set_mode(&self) {
         unsafe { cpu_set_mode(self.handle) }
     }
@@ -1223,7 +1284,12 @@ impl Cpu {
     }
 
     pub unsafe fn set_xcr0(&self, v: u32) {
-        unsafe { cpu_set_xcr0(self.handle, v) }
+        unsafe {
+            if self.xcr0() != v {
+                cpu_set_xcr0(self.handle, v);
+                self.set_mode();
+            }
+        }
     }
 
     // msrs
@@ -1317,11 +1383,11 @@ impl Cpu {
     }
 
     pub unsafe fn tsc_aux(&self) -> u64 {
-        unsafe { cpu_get_tsc_aux(self.handle) as _ }
+        unsafe { cpu_get_tsc_aux(self.handle) }
     }
 
     pub unsafe fn set_tsc_aux(&self, v: u64) {
-        unsafe { cpu_set_tsc_aux(self.handle, v as _) }
+        unsafe { cpu_set_tsc_aux(self.handle, v) }
     }
 
     pub unsafe fn cet_control_u(&self) -> u64 {
@@ -1398,6 +1464,21 @@ impl Cpu {
         unsafe {
             assert!(idx < 32);
             cpu_set_zmm(self.handle, idx as _, &v.q as *const _ as *const u64)
+        }
+    }
+
+    /// AVX-512 opmask register k0-k7
+    pub unsafe fn opmask(&self, idx: usize) -> u64 {
+        unsafe {
+            assert!(idx < 8);
+            cpu_get_opmask(self.handle, idx as _)
+        }
+    }
+
+    pub unsafe fn set_opmask(&self, idx: usize, v: u64) {
+        unsafe {
+            assert!(idx < 8);
+            cpu_set_opmask(self.handle, idx as _, v)
         }
     }
 

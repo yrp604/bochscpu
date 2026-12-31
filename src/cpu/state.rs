@@ -44,7 +44,7 @@ pub struct State {
     pub cr0: u32,
     pub cr2: u64,
     pub cr3: u64,
-    pub cr4: u32,
+    pub cr4: u64,
     pub cr8: u64,
 
     pub dr0: u64,
@@ -91,4 +91,7 @@ pub struct State {
     pub pl2_ssp: u64,
     pub pl3_ssp: u64,
     pub interrupt_ssp_table: u64,
+
+    // AVX-512 opmask registers k0-k7
+    pub opmask: [u64; 8],
 }

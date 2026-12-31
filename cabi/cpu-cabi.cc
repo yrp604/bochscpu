@@ -1,13 +1,16 @@
+#include <atomic>
 #include <cstdint>
 #include <new>
 
 #include "bochs.h"
 #include "cpu/cpu.h"
 #include "cpu/apic.h"
+#include "memory/memory-bochs.h"
 #include "pc_system.h"
 
 typedef BX_CPU_C *BX_CPU_C_PTR;
 
+extern std::atomic<bool> bx_log_exiting;
 
 extern "C" {
 void cpu_loop(unsigned id) {
@@ -15,6 +18,14 @@ void cpu_loop(unsigned id) {
 }
 
 void cpu_new(unsigned id) {
+    // registered after bx_cpu is constructed, so this runs before its
+    // destructor at exit
+    static bool exit_hook = false;
+    if (!exit_hook) {
+        exit_hook = true;
+        atexit([] { bx_log_exiting = true; });
+    }
+
 #if BX_SUPPORT_SMP
     // bochs assumes that all things are init'd to zero, which breaks ASan so
     // we use placement new to zero the mem
@@ -40,6 +51,13 @@ void cpu_delete(unsigned id) {
     free(BX_CPU(id));
 
     BX_CPU(id) = NULL;
+#else
+    // bx_cpu is static, so destroy it to free what initialize() allocated,
+    // then rebuild it zeroed so the next cpu_new() (and the destructor at
+    // exit) see a fresh cpu
+    bx_cpu.~BX_CPU_C();
+    memset((void *)&bx_cpu, 0, sizeof(BX_CPU_C));
+    new (&bx_cpu) BX_CPU_C(id);
 #endif
 }
 
@@ -52,16 +70,29 @@ void cpu_bail(unsigned id) {
 void cpu_set_mode(unsigned id) {
     BX_CPU_C *c = BX_CPU(id);
 
-    c->TLB_flush();
-
-#if BX_CPU_LEVEL >= 4
-    c->handleAlignmentCheck(/* CR0.AC reloaded */);
-#endif
-
-    c->handleCpuModeChange();
+    // what bochs does after loading a whole new context (vm entry and exit,
+    // rsm): flush the tlb, prefetch queue and stack cache, and recompute
+    // everything derived from the control registers, efer and xcr0 (cpu,
+    // alignment check, fpu/sse/avx and mpx modes, linear address width)
+    c->handleCpuContextChange();
 
 #if BX_CPU_LEVEL >= 6
-    c->handleSseModeChange();
+    // PAE paging takes the PDPTEs from registers bochs loads when cr3 is
+    // written (or cr0/cr4 change paging), not from memory, so load them.
+    // Not with CheckPDPTR(cr3): it reads through the instrumented physical
+    // access path, which would run phy_access hooks, and act on pending hook
+    // events, outside of a run
+    if (c->cr0.get_PG() && c->cr4.get_PAE() && !c->long_mode()) {
+        bx_phy_address pdpt = c->cr3 & 0xffffffe0;
+
+        for (unsigned n = 0; n < 4; n++)
+            BX_MEM(0)->readPhysicalPage(c, pdpt + n * 8, 8, &c->PDPTR_CACHE.entry[n]);
+    }
+#endif
+
+#if BX_SUPPORT_PKEYS
+    // the unpacked protection keys depend on CR4.PKE/PKS
+    c->set_PKeys(c->pkru, c->pkrs);
 #endif
 }
 
@@ -98,7 +129,8 @@ void cpu_set_reg64(unsigned id, unsigned reg, Bit64u val) {
 }
 
 Bit32u cpu_get_eflags(unsigned id) {
-    return BX_CPU(id)->eflags;
+    // the arithmetic flags are computed lazily, read_eflags() folds them in
+    return BX_CPU(id)->read_eflags();
 }
 
 void cpu_set_eflags(unsigned id, Bit32u eflags) {
@@ -392,7 +424,7 @@ Bit64u cpu_get_tsc_aux(unsigned id) {
     return BX_CPU(id)->msr.tsc_aux;
 }
 
-void cpu_set_tsc_aux(unsigned id, Bit32u v) {
+void cpu_set_tsc_aux(unsigned id, Bit64u v) {
     BX_CPU(id)->msr.tsc_aux = v;
 }
 
@@ -532,12 +564,15 @@ void cpu_set_fp_cw(unsigned id, Bit16u v) {
     BX_CPU(id)->the_i387.cwd = v;
 }
 
+// bochs keeps the TOP field (bits 11-13) of the status word in tos rather
+// than swd
 Bit16u cpu_get_fp_sw(unsigned id) {
-    return BX_CPU(id)->the_i387.swd;
+    return BX_CPU(id)->the_i387.get_status_word();
 }
 
 void cpu_set_fp_sw(unsigned id, Bit16u v) {
     BX_CPU(id)->the_i387.swd = v;
+    BX_CPU(id)->the_i387.tos = (v >> 11) & 7;
 }
 
 Bit16u cpu_get_fp_tw(unsigned id) {
@@ -573,6 +608,20 @@ Bit32u cpu_get_cpu_mode(unsigned id) {
     return BX_CPU(id)->get_cpu_mode();
 }
 
+Bit64u cpu_get_opmask(unsigned id, unsigned reg) {
+#if BX_SUPPORT_EVEX
+    return BX_CPU(id)->opmask[reg].rrx;
+#else
+    return 0;
+#endif
+}
+
+void cpu_set_opmask(unsigned id, unsigned reg, Bit64u v) {
+#if BX_SUPPORT_EVEX
+    BX_CPU(id)->opmask[reg].rrx = v;
+#endif
+}
+
 Bit32u cpu_get_mxcsr(unsigned id) {
     return BX_CPU(id)->mxcsr.mxcsr;
 }
@@ -599,7 +648,11 @@ void cpu_set_killbit(unsigned id) {
 }
 
 void cpu_clear_killbit(unsigned id) {
-    BX_CPU(id)->async_event = 0;
+    // don't clear async_event: it also carries pending events like a TF
+    // single step trap or an interrupt, setting it makes the cpu loop
+    // re-evaluate them at the next instruction boundary and clear it if
+    // there's nothing left
+    BX_CPU(id)->async_event = 1;
     bx_pc_system.kill_bochs_request = 0;
 }
 

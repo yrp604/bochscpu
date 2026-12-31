@@ -10,7 +10,7 @@ unsafe extern "C-unwind" {
     fn sim_new_param_num(name: *const c_char, min: u64, max: u64, val: u64) -> *mut c_void;
     fn sim_delete_param_num(n: *mut c_void);
 
-    fn sim_new_param_bool(name: *const c_char, val: u32) -> *mut c_void;
+    fn sim_new_param_bool(name: *const c_char, val: bool) -> *mut c_void;
     fn sim_delete_param_bool(n: *mut c_void);
 
     fn sim_new_param_string(name: *const c_char, val: *const c_char, sz: u32) -> *mut c_void;
@@ -21,8 +21,7 @@ unsafe extern "C-unwind" {
 pub struct ParamEnum(pub *mut c_void, Vec<*const c_char>);
 impl ParamEnum {
     pub fn new(name: &'static CStr, val: &[&'static CStr], idx: usize) -> Self {
-        let mut a: Vec<*const c_char> =
-            val.iter().map(|x| x as *const _ as *const c_char).collect();
+        let mut a: Vec<*const c_char> = val.iter().map(|x| x.as_ptr()).collect();
         assert!(idx < a.len());
         a.push(ptr::null());
 
@@ -56,7 +55,7 @@ unsafe impl Sync for ParamNum {}
 pub struct ParamBool(pub *mut c_void);
 impl ParamBool {
     pub fn new(name: &'static CStr, val: bool) -> Self {
-        let p = unsafe { sim_new_param_bool(name.as_ptr(), val as u32) };
+        let p = unsafe { sim_new_param_bool(name.as_ptr(), val) };
 
         Self(p)
     }
