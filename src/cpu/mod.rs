@@ -330,7 +330,12 @@ impl<'a> CpuRun<'a> {
 
     pub unsafe fn run(self) -> RunState {
         unsafe {
-            set_hook_event(self.cpu.handle, None);
+            // a stop or set_pc requested outside of a run was already acted
+            // on (the registers are set), and would only bail out of this one.
+            // An exception requested before the run is delivered at its start
+            if !matches!(hook::hook_event(self.cpu.handle), Some(HookEvent::Exception(..))) {
+                set_hook_event(self.cpu.handle, None);
+            }
 
             self.cpu.set_run_state(RunState::Go);
 
@@ -768,6 +773,10 @@ impl Cpu {
         }
     }
 
+    /// Raise exception `vector` in the guest. From a hook, it's raised when
+    /// the hook returns; outside of a run, at the start of the next one. Set
+    /// the state first: `set_rip` (and so `set_state`) replaces a pending
+    /// exception.
     pub unsafe fn set_exception(&self, vector: u32, error: Option<u16>) {
         unsafe {
             set_hook_event(self.handle, Some(HookEvent::Exception(vector, error)));
