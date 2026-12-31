@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn cpu_loop(id: u32);
 
     fn cpu_set_mode(id: u32);
+    fn cpu_clear_pending(id: u32);
 
     fn cpu_get_pc(id: u32) -> u64;
     fn cpu_set_pc(id: u32, val: u64);
@@ -622,6 +623,10 @@ impl Cpu {
     /// or efer) changed. Useful when restoring the same snapshot repeatedly
     pub unsafe fn set_state_no_flush(&self, s: &State) {
         unsafe {
+            // anything the last run left pending (a halt, a single step trap,
+            // an interrupt shadow) isn't part of the state being restored
+            cpu_clear_pending(self.handle);
+
             self.set_seed(s.bochscpu_seed);
 
             self.set_rip(s.rip);
@@ -735,6 +740,11 @@ impl Cpu {
         }
     }
 
+    /// Set the whole cpu state, then flush the TLB and update the mode.
+    ///
+    /// Bochs state that `State` doesn't carry and that the last run left
+    /// pending is dropped: a halted cpu runs again, and a single step trap,
+    /// interrupt shadow or pending interrupt from before is discarded.
     pub unsafe fn set_state(&self, s: &State) {
         unsafe {
             self.set_state_no_flush(s);

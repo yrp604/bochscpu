@@ -96,6 +96,28 @@ void cpu_set_mode(unsigned id) {
 #endif
 }
 
+// State doesn't carry bochs' pending events: a halt or mwait, a TF single
+// step trap or data breakpoint waiting for the instruction boundary, an
+// interrupt shadow, a pending interrupt. Drop them so a restored cpu starts
+// running from the restored registers, like it did when the snapshot was
+// taken, instead of picking up what the previous run left behind
+void cpu_clear_pending(unsigned id) {
+    BX_CPU_C *c = BX_CPU(id);
+
+    c->activity_state = BX_CPU_C::BX_ACTIVITY_STATE_ACTIVE;
+    c->debug_trap = 0;
+    c->inhibit_mask = 0;
+    c->pending_event = 0;
+#if BX_SUPPORT_MONITOR_MWAIT
+    // not wakeup_monitor(), it also stops the lapic mwaitx timer, which
+    // bochscpu has no timers for
+    c->monitor.reset_monitor();
+#endif
+    // re-evaluate at the next instruction boundary, e.g. a TF from the
+    // restored rflags
+    c->async_event = 1;
+}
+
 // general purpose regs
 
 bx_address cpu_get_pc(unsigned id) {
