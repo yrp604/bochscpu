@@ -4,6 +4,7 @@ use std::convert::TryInto;
 use serde::{Deserialize, Serialize};
 
 use crate::hook::{self, HookEvent, Hooks, set_hook_event};
+use crate::mem;
 use crate::syncunsafecell::{SyncUnsafeCell, ptr_to_ref_mut};
 use crate::{Address, NUM_CPUS, PhyAddress};
 
@@ -21,6 +22,7 @@ unsafe extern "C" {
 
     fn cpu_set_mode(id: u32);
     fn cpu_clear_pending(id: u32);
+    fn cpu_set_pdptrs(id: u32, entries: *const u64);
 
     fn cpu_get_pc(id: u32) -> u64;
     fn cpu_set_pc(id: u32, val: u64);
@@ -262,12 +264,18 @@ pub enum RunState {
 pub(crate) struct Tracking {
     seed: u64,
     pub(crate) state: RunState,
+    // inside CpuRun::run
+    running: bool,
+    // the mode changed outside of a run, load the PAE PDPTEs when it starts
+    pdptrs_stale: bool,
 }
 
 impl Tracking {
     const DEFAULT: Self = Self {
         seed: 0,
         state: RunState::Stop,
+        running: false,
+        pdptrs_stale: false,
     };
 }
 
@@ -326,12 +334,20 @@ impl<'a> CpuRun<'a> {
 
             self.cpu.set_run_state(RunState::Go);
 
+            let t = cpu_tracking(self.cpu.handle);
+            t.running = true;
+            if t.pdptrs_stale {
+                self.cpu.load_pdptrs();
+            }
+
             while cpu_killbit(self.cpu.handle) == 0 {
                 match run_state(self.cpu.handle) {
                     RunState::Stop => break,
                     _ => cpu_loop(self.cpu.handle),
                 }
             }
+
+            cpu_tracking(self.cpu.handle).running = false;
 
             self.cpu.run_state()
         }
@@ -1273,12 +1289,46 @@ impl Cpu {
     /// Update the internal bochs cpu mode
     ///
     /// This flushes the TLB and recomputes everything bochs derives from the
-    /// control registers (bochs' `handleCpuContextChange()`). It's called
+    /// control registers (bochs' `handleCpuContextChange()`). In PAE paging it
+    /// also loads the PDPTEs from guest memory, like a cr3 write; outside of a
+    /// run that waits until the run starts, so the registers can be set in
+    /// any order without reading memory for a half set up mode. It's called
     /// implicitly when `set_cs`, `set_cr0`, `set_cr3`, `set_cr4`, `set_xcr0`
     /// or `set_efer` change the value, and by `set_state`, but is exposed in
     /// case some other change needs it. If you find one, please file a bug.
     pub unsafe fn set_mode(&self) {
-        unsafe { cpu_set_mode(self.handle) }
+        unsafe {
+            cpu_set_mode(self.handle);
+
+            // outside of a run the registers may be set one at a time, e.g.
+            // cr4.PAE before efer.LME, so wait for the run to start to see if
+            // the cpu is really in PAE mode
+            let t = cpu_tracking(self.handle);
+            t.pdptrs_stale = true;
+            if t.running {
+                self.load_pdptrs();
+            }
+        }
+    }
+
+    // load the PAE PDPTEs from the PDPT cr3 points to, like a cr3 write does.
+    // Read with the emulator's physical memory access, which never bails out
+    // of the cpu loop: this can run outside of it
+    unsafe fn load_pdptrs(&self) {
+        unsafe {
+            cpu_tracking(self.handle).pdptrs_stale = false;
+
+            let pg = self.cr0() & (1 << 31) != 0;
+            let pae = self.cr4() & (1 << 5) != 0;
+            let lma = self.efer() & (1 << 10) != 0;
+            if !(pg && pae && !lma) {
+                return;
+            }
+
+            let pdpt = self.cr3() & 0xffff_ffe0;
+            let entries: [u64; 4] = std::array::from_fn(|n| mem::phy_read_u64(pdpt + n as u64 * 8));
+            cpu_set_pdptrs(self.handle, entries.as_ptr());
+        }
     }
 
     pub unsafe fn xcr0(&self) -> u32 {
