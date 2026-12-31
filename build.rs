@@ -53,8 +53,6 @@ fn get_bochscpu_build_url(version: &str) -> String {
     let res = req.call().unwrap();
     let text = res.into_body().read_to_string().unwrap();
 
-    dbg!(&text);
-
     let js: Value = serde_json::from_str(text.as_str()).unwrap();
 
     let filename = artifact_name();
