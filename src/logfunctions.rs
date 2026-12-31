@@ -11,7 +11,8 @@ unsafe fn message<'a>(p: *const c_char) -> Cow<'a, str> {
     unsafe { CStr::from_ptr(p) }.to_string_lossy()
 }
 
-// error! is compiled out in release builds, so print fatal messages directly
+// print fatal messages directly: the process exits right after, and it must
+// say why even with no logger installed or logging turned down
 unsafe fn fatal(p: *const c_char) -> ! {
     eprintln!("{}", unsafe { message(p) });
     process::exit(1);

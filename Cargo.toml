@@ -8,7 +8,7 @@ edition = "2024"
 blake3 = "1"
 ctor = "1"
 fnv = "1"
-log = { version = "0.4", features = ["release_max_level_off"] }
+log = "0.4"
 serde = { version = "1", features = ["derive"], optional = true }
 
 [build-dependencies]
